@@ -55,6 +55,7 @@
 - [sdk-runtime-map.md](sdk-runtime-map.md): SDK runtime engines, stock vs ours (#37, #219)
 - [ser-tcam.md](ser-tcam.md): TCAM soft-error (SER) engine, `ser_tcam` (#224)
 - [port-monitor.md](port-monitor.md): port monitor / UniMAC lock-up: stock never starts it (#228)
+- [tsc-1g-diff.md](tsc-1g-diff.md): unit 0 TSC0 1000BASE-X, our post-init state vs stock/OM/SDK, ranked hypotheses (#78)
 
 ## Board peripherals
 
