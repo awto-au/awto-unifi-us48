@@ -22,5 +22,8 @@ done
 for i in xe51 xe52; do
 	echo 1 > /proc/sys/net/ipv6/conf/$i/disable_ipv6
 done
+# One address, several ports on the same LAN (ge1 + xe49): answer ARP only on the port that owns the address, source from it (#146)
+echo 1 > /proc/sys/net/ipv4/conf/all/arp_ignore
+echo 2 > /proc/sys/net/ipv4/conf/all/arp_announce
 ip addr add $IP dev ge1
 echo "us48-net: done" > /dev/kmsg
