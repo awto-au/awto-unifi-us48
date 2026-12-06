@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """u2_run — power-cycle the board, catch the awto-uboot 1 s autoboot window, run commands at the prompt.
 
-Usage: u2_run.py [--no-cycle] [--stay] "cmd" ["cmd" ...]   (reply per command printed; log tmp/logs/u2_run.log)
+Usage: u2_run.py [--no-cycle | --reboot] [--stay] "cmd" ["cmd" ...]   (reply per command printed; log tmp/logs/u2_run.log)
+  --reboot  type `reboot` into the Linux shell on the console instead of cycling the relay (the relay no longer powers the board, 2026-12-06)
 Spaces every 20 ms from the awto-uboot banner until the prompt (same rule as dev.py _listen).
 """
 import _ipreg  # noqa: E402
@@ -65,7 +66,7 @@ def main() -> int:
         return 1
     s = console.Session()
     out = b""
-    if not catch_window(s, cycle):
+    if not catch_window(s, cycle and "--reboot" not in a, "reboot" if "--reboot" in a else ""):
         print(f"no prompt in {WINDOW_S} s; tail={s.buf[-300:]!r}")
         return 1
     out = s.buf
@@ -89,5 +90,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    help_guard(__doc__, strict=True, known=('--no-cycle', '--stay'))
+    help_guard(__doc__, strict=True, known=('--no-cycle', '--reboot', '--stay'))
     sys.exit(main())

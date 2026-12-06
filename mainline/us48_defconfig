@@ -207,3 +207,10 @@ CONFIG_POWER_RESET_SYSCON=y
 CONFIG_PRINTK_TIME=y
 # Fixed kernel.release per profile: LOCALVERSION from the profile fragment, no git hash (#64)
 # CONFIG_LOCALVERSION_AUTO is not set
+# hang -> panic (#167): the us48_cmic panic notifier stops the CMIC DMA, a bare SP805 reset with DMA running loops
+CONFIG_PANIC_ON_OOPS=y
+CONFIG_DEBUG_KERNEL=y
+CONFIG_SOFTLOCKUP_DETECTOR=y
+CONFIG_BOOTPARAM_SOFTLOCKUP_PANIC=1
+CONFIG_DETECT_HUNG_TASK=y
+CONFIG_BOOTPARAM_HUNG_TASK_PANIC=1
