@@ -162,3 +162,8 @@ Cold power-cycle x2, t0 = relay ON call (normal profile, quiet off, a1 at 1000 M
 - Hang -> panic (defconfig, #167): `PANIC_ON_OOPS`, `SOFTLOCKUP_DETECTOR` + `BOOTPARAM_SOFTLOCKUP_PANIC=1`, `DETECT_HUNG_TASK` + `BOOTPARAM_HUNG_TASK_PANIC=1` (120 s). Bench 2026-12-06: NULL-deref oops and a preempt-disabled busy loop (soft lockup panic) both end in the notifier + `panic=5` reboot and a normal boot.
 - Not covered: a hang that stops timer interrupts too (no soft lockup, no panic) still wedges at the SP805 reset.
 - `us48-wdt-guard` (S96): reboots through the clean path after 3 bad checks (dropbear, ge1, a temperature) once uptime >= 300 s; `touch /tmp/wdt-guard-off` pauses it.
+
+## Console loglevel (#166)
+
+- Cmdline `loglevel=5` (defconfig): console prints errors and warnings only; info lines stay in the ring buffer (`dmesg`). `earlycon` kept. Console speed stays 115200 (460800 is above the MAX3321 rating, docs/uboot.md section 8).
+- Why: 281 lines / 24 KB printed during the 4.7 s kernel boot = 2.1 s of UART time at 115200 on the one CPU. Bench 2026-12-06: `us48-net: done` 4.7 -> 2.9 s, `ge1: link up` 7.75 -> 5.98 s, first ssh answer about 14 -> 12.1 s.
