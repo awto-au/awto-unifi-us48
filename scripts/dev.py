@@ -1489,6 +1489,10 @@ def cmd_status(_extra: list[str]) -> int:
         log("no status yet — run: scripts/dev.py watch", "WARN")
         return 1
     age = time.time() - st.get("t", 0)
+    if not watch.watcher_alive():
+        log(f"watcher not running: last recorded state={st.get('state')} ({age:.0f} s old) is NOT current; "
+            "start `scripts/dev.py watch`, or read the board with `dev.py sh` / `console`", "WARN")
+        return 1
     log(f"state={st.get('state')} ip={st.get('ip')} ping={st.get('ping')} since={st.get('since')} "
         f"({age:.0f} s ago) line={st.get('line', '')!r}")
     return 0

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import _ipreg  # noqa: E402
 import json
+import os
 import re
 import socket
 import subprocess
@@ -19,8 +20,9 @@ import console
 
 ROOT = console.ROOT
 STATUS = ROOT / "tmp/us48-status.json"
+PIDFILE = ROOT / "tmp/us48-watch.pid"   # written at start; `dev.py status` checks the process is alive
 LOG = ROOT / "tmp/logs/us48-watch.log"
-MAC = "80:2a:a8:9c:da:d8"
+MACS = ("80:2a:a8:9c:da:d8", "02:75:73:34:38:01")   # stock, then mainline ge1 (locally administered)
 POLL_S = 0.1          # neighbour-table poll: cheap (/proc read), catches the MAC within 100 ms of any ARP
 PING_EVERY_S = 1.0    # ICMP to the last-known IP; 1 s keeps it off the switch CPU's back
 # Serial silence after a halt/panic line = board needs power; silence otherwise is just idle.
@@ -53,6 +55,15 @@ def log(msg: str) -> None:
         f.write(line + "\n")
 
 
+def watcher_alive() -> bool:
+    """True when the pid file names a live process whose command line is a watcher."""
+    try:
+        pid = int(PIDFILE.read_text())
+        return b"watch" in Path(f"/proc/{pid}/cmdline").read_bytes()
+    except (OSError, ValueError):
+        return False
+
+
 def read_status() -> dict:
     try:
         return json.loads(STATUS.read_text())
@@ -66,15 +77,16 @@ def _neigh_ip() -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
     for line in out.splitlines():
-        if MAC in line.lower() and "FAILED" not in line and "INCOMPLETE" not in line:
+        if any(m in line.lower() for m in MACS) and "FAILED" not in line and "INCOMPLETE" not in line:
             return line.split()[0]
     return None
 
 
 def run() -> int:
+    PIDFILE.write_text(str(os.getpid()))
     st = read_status() or {}
     st.setdefault("state", "unknown")
-    st.setdefault("ip", _ipreg.ip("us48-mgmt"))  # DHCP reservation (ip-registry us48-mgmt); neigh table overrides
+    st.setdefault("ip", _ipreg.ip("us48-boot"))  # mainline test address (ip-registry us48-boot); neigh table overrides
     st.setdefault("ping", False)
 
     def save(**kv) -> None:
