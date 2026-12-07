@@ -217,6 +217,7 @@ struct us48_cmic {
 	u32 v1_vt[4], v1_ev[3];		/* VLAN_TAB/EGR_VLAN[1] before a VLAN-aware bridge took VID 1; rtnl */
 	bool v1_held;
 	u32 rx_foreign;			/* RX copies from HiGig 28/29 (the other unit's floods), dropped: no netdev */
+	bool hg_was_up;			/* us48_higig_up done once since cold init: unit 0 TX dies on a second one (#201) */
 	u32 vflush;			/* lports with a removed bridge VID: dynamic L2X entries to flush; rtnl */
 	struct work_struct vflush_work;
 };

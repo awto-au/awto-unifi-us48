@@ -768,6 +768,7 @@ int us48_higig_up(struct us48_cmic *u, const struct firmware *fw)
 	}
 	u->tsc_phy = 0;
 	mutex_unlock(&u->mdio);
+	u->hg_was_up |= !ret;
 	dev_info(u->dev, "higig: bring-up %s (%d)\n", ret ? "FAILED" : "done", ret);
 	return ret;
 }

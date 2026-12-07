@@ -72,7 +72,10 @@ def setup():
     dt = wait("br0 forwarding", f"cat /sys/class/net/br0/brif/{PA}/state /sys/class/net/br0/brif/{PB}/state",
               lambda o: o.split() == ["3", "3"], FWD_S)
     log(f"{PA}/{PB} forwarding after {dt:.1f} s")
-    log("ping: " + sh(f"{NS['A']} ping -c 3 -w 3 10.48.57.2 | tail -2"))
+    out = sh(f"{NS['A']} ping -c 3 -w 3 10.48.57.2 | tail -2")
+    log("ping: " + out)
+    if " 0% packet loss" not in out:
+        raise RuntimeError("ping hA -> hB lost packets: no cross-unit path (#201)")
 
 
 def teardown():
@@ -117,11 +120,14 @@ def run(mb):
 
 def learn_check():
     """Each end's MAC in br0's FDB once, on its own cable end (extern_learn from that unit); PASS/FAIL logged, False = FAIL."""
-    macs = {n: sh(f"{NS[n]} cat /sys/class/net/{port}/address") for n, port in (("A", A), ("B", B))}
+    # /sys under nsenter -n still shows the root ns (sysfs mounted there): MAC from ip link
+    macs = {n: sh(f"{NS[n]} ip -o link show {port} | sed -n 's/.*link\\/ether \\([0-9a-f:]*\\).*/\\1/p'")
+            for n, port in (("A", A), ("B", B))}
     fdb = sh("bridge fdb show br br0")
     ok = True
     for n, want in (("A", PA), ("B", PB)):
-        lines = [ln for ln in fdb.splitlines() if ln.startswith(macs[n])]
+        # bridge entries only; the driver's own L2X dump (`self`) repeats each one
+        lines = [ln for ln in fdb.splitlines() if ln.startswith(macs[n]) and "master br0" in ln]
         good = len(lines) == 1 and f"dev {want} " in lines[0]
         ok &= good
         log(f"{'PASS' if good else 'FAIL'} learn h{n} {macs[n]}: want once on {want}: {lines}")

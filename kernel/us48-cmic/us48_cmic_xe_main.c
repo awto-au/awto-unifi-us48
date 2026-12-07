@@ -48,6 +48,11 @@ static int us48_xe_probe(struct auxiliary_device *adev, const struct auxiliary_d
 		struct us48_cmic *u0 = us48_unit0();
 		int sr = !u0 ? -ENODEV : !fw ? -ENOENT : 0;
 
+		/* xe-only reload: unit 0 HiGig TX stays dead after unit 1's reset (#201); reload us48_cmic for the stack */
+		if (!sr && u0->hg_was_up) {
+			sr = -EALREADY;
+			dev_err(&adev->dev, "stack: unit 0 HiGig not cold-inited since the last stack (#201): reload us48_cmic\n");
+		}
 		sr = sr ?: us48_higig_up(u0, fw) ?: us48_higig_up(u, fw) ?: us48_sw_stack_up(u0, u);
 		if (sr)
 			dev_err(&adev->dev, "stack: not up (%d): cross-unit bridges via the CPU\n", sr);
