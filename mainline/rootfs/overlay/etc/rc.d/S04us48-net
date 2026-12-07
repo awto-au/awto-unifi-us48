@@ -26,4 +26,7 @@ done
 echo 1 > /proc/sys/net/ipv4/conf/all/arp_ignore
 echo 2 > /proc/sys/net/ipv4/conf/all/arp_announce
 ip addr add $IP dev ge1
+# br0 (S06) is on the same subnet: replies from .207 leave ge1 (source rule, table 207)
+ip route add 192.168.25.0/24 dev ge1 table 207
+ip rule add from 192.168.25.207 lookup 207
 echo "us48-net: done" > /dev/kmsg
