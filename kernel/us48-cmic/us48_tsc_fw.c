@@ -698,6 +698,20 @@ int us48_tsc_1g_linkup(struct us48_port *p)
 	return ret;
 }
 
+/* Switch the AN type only (CL37 / CL37 SGMII) and pulse restart; the rest of the AN setup stays. */
+int us48_tsc_1g_an_type(struct us48_port *p, bool sgmii)
+{
+	struct us48_cmic *u = p->u;
+	u8 l = p->cfg->lane;
+	int ret;
+
+	mutex_lock(&u->mdio);
+	ret = tsc_one(u, l, ENABLES_REG, EN_AN_TYPES | EN_CL37_RESTART, (sgmii ? EN_CL37_SGMII : EN_CL37) | EN_CL37_RESTART) ?:
+	      tsc_one(u, l, ENABLES_REG, EN_CL37_RESTART, 0);
+	mutex_unlock(&u->mdio);
+	return ret;
+}
+
 void us48_tsc_1g_an_restart(struct us48_port *p)
 {
 	struct us48_cmic *u = p->u;

@@ -27,6 +27,26 @@ static struct us48_port *cfg_port(struct phylink_config *c)
 	return container_of(c, struct us48_port, plc);
 }
 
+/*
+ * SGMII lane + module PHY (#195): the SGMII-type lane sends no AN word until it has seen the PHY's, and the PHY only sends
+ * once its copper side is up. Once per copper link-up: lane CL37 type, PHY fibre AN restart, lane back to SGMII type.
+ * Poll budget: 50 x ~3 ms I2C read = 150 ms; expiry is logged, the type switch goes on (#195).
+ */
+static void xe_sgmii_kick(struct us48_port *p, struct phy_device *ph)
+{
+	int i, bmsr = 0;
+
+	p->sgmii_kicked = true;
+	if (us48_tsc_1g_an_type(p, false))
+		return;
+	phy_write_paged(ph, 1, MII_BMCR, BMCR_ANENABLE | BMCR_ANRESTART | BMCR_FULLDPLX | BMCR_SPEED1000);
+	for (i = 0; i < 50 && !(bmsr & BMSR_ANEGCOMPLETE); i++)
+		bmsr = phy_read_paged(ph, 1, MII_BMSR);
+	if (!(bmsr & BMSR_ANEGCOMPLETE))
+		netdev_warn(p->ndev, "module PHY fibre AN not complete after %d polls (BMSR %#x)\n", i, bmsr);
+	us48_tsc_1g_an_type(p, true);
+}
+
 /* 1000BASE-X: PCS_LIVE link + CL37 AN word through the c22 decoder (LPA bits = 802.3 CL37 base page, as SDK tscmod_autoneg_get). */
 static void xe_pcs_get_state_1g(struct us48_port *p, unsigned int neg_mode, struct phylink_link_state *st)
 {
@@ -34,6 +54,19 @@ static void xe_pcs_get_state_1g(struct us48_port *p, unsigned int neg_mode, stru
 
 	if (us48_tsc_1g_status(p, &live, &an, &lp)) {
 		st->link = false;
+		return;
+	}
+	if (p->an_sgmii && p->ndev->phydev) {	/* SGMII: lane AN_COMPLETE/LP word never show (#195); speed is the module PHY's */
+		struct phy_device *ph = p->ndev->phydev;
+
+		if (!ph->link)
+			p->sgmii_kicked = false;
+		else if (!p->sgmii_kicked)
+			xe_sgmii_kick(p, ph);
+		st->link = ph->link && (live & BIT(1));
+		st->speed = ph->speed;
+		st->duplex = ph->duplex;
+		st->an_complete = st->link;
 		return;
 	}
 	if (live & BIT(1))
@@ -80,9 +113,12 @@ static int xe_pcs_config(struct phylink_pcs *pcs, unsigned int neg_mode, phy_int
 	if (us48_cfg_1g(p->cfg)) {	/* inband = CL37 AN; anything else = forced 1000BASE-X FD */
 		bool an = neg_mode == PHYLINK_PCS_NEG_INBAND_ENABLED, sgmii = iface == PHY_INTERFACE_MODE_SGMII;
 
+		if (p->an_1g == an && p->an_sgmii == sgmii)
+			return 0;
 		if (sgmii && p->ndev->phydev)	/* module PHY: SGMII AN bypass off or it never completes AN (#195) */
 			phy_modify(p->ndev->phydev, 0x1b, BIT(7), 0);
-		return p->an_1g == an && p->an_sgmii == sgmii ? 0 : us48_tsc_1g_an(p, an, sgmii);
+		p->sgmii_kicked = false;
+		return us48_tsc_1g_an(p, an, sgmii);
 	}
 	if (p->fw_mode < 0 || mode == p->fw_mode)
 		return 0;
