@@ -143,6 +143,9 @@ static int cmic_irq_probe(struct platform_device *pdev)
 	if (parent < 0)
 		return parent;
 	raw_spin_lock_init(&c->lock);
+	/* A warm reset keeps the CMIC: the previous run's enabled bits would fire before any handler is mapped (#170) */
+	writel(0, c->base + MASK0);
+	writel(0, c->base + MASK1);
 	c->chip.name = "us48-cmic-irq";
 	c->chip.irq_mask = cmic_irq_mask;
 	c->chip.irq_unmask = cmic_irq_unmask;
