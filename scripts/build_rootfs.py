@@ -11,6 +11,7 @@
 
 - nft (nftables 1.1.7, static, mini-gmp) is staged in both profiles; cached in tmp/rootfs/tools-bin/nft.
 - bridge (iproute2 7.3.0, static) likewise, /usr/sbin/bridge; cached in tmp/rootfs/tools-bin/bridge.
+- lldpd (1.0.23, static, #198) /usr/sbin/lldpd + lldpcli; S07us48-lldpd starts it.
 - ethtool (7.2, static, netlink via libmnl) likewise, /usr/sbin/ethtool (SFP `ethtool -m`, #21); cached in tmp/rootfs/tools-bin/ethtool.
 
 - --tools (#84, debug image only): static test tools into <stage>/usr/bin: memtester, cyclictest (rt-tests, with the
@@ -85,6 +86,10 @@ RTTESTS = ("rt-tests-2.11", "https://www.kernel.org/pub/linux/utils/rt-tests/rt-
 TINYMEMBENCH = ("tinymembench-a2cf6d7e382e3aea1eb39173174d9fa28cad15f3",  # ssvb/tinymembench master, no releases
                 "https://codeload.github.com/ssvb/tinymembench/tar.gz/a2cf6d7e382e3aea1eb39173174d9fa28cad15f3",
                 "e9553d6e273c24ff62d9a63f06c4d68ad697f22e35d25102c3740f96e1d25d32")
+# lldpd (#198): static, embedded libevent, no readline/snmp/xml; 1 s tx / hold 4 from awto-sfp-core peerwatch/peerwatch.conf
+LLDPD = ("lldpd-1.0.23", "https://github.com/lldpd/lldpd/releases/download/1.0.23/lldpd-1.0.23.tar.gz",
+         "e30284aa015d518345b67e7d1eae3aa22de7bad10550e760010a104fd77675aa")
+SFP_CORE = Path(os.environ.get("AWTO_SFP_CORE_REPO", ROOT.parent / "awto-sfp-core"))
 TOOLS_BIN = WORK / "tools-bin"
 
 # busybox: defconfig + these (symbol -> y/n/value); applied by --regen-busybox-config, result is committed
@@ -340,6 +345,36 @@ def build_ethtool(jobs: int, stage: Path) -> None:
     log(f"ethtool staged: {(dst / 'ethtool').stat().st_size} B")
 
 
+def build_lldpd(jobs: int, stage: Path) -> None:
+    """lldpd + lldpcli static against musl, built once into TOOLS_BIN (delete to rebuild); peerwatch.conf from awto-sfp-core if present."""
+    TOOLS_BIN.mkdir(parents=True, exist_ok=True)
+    if not (TOOLS_BIN / "lldpd").exists():
+        src = unpack(LLDPD, WORK / "src")
+        cc = " ".join(cc_cmd())
+        env = dict(os.environ, PKG_CONFIG_LIBDIR=str(WORK / "no-pkgconfig"))
+        # localstatedir=/ -> control socket /run/lldpd.socket; privsep user _lldpd is in overlay/etc/passwd
+        run(["./configure", "--host=arm-linux-gnueabi", "--prefix=/usr", "--sysconfdir=/etc", "--localstatedir=/",
+             "--with-embedded-libevent", "--without-readline", "--without-snmp", "--without-xml", "--without-seccomp",
+             "--disable-shared", "--enable-static", "--with-privsep-user=_lldpd", "--with-privsep-group=_lldpd",
+             "--with-privsep-chroot=/run/lldpd", "--disable-cdp", "--disable-fdp", "--disable-edp", "--disable-sonmp",
+             f"CC={cc}", "LDFLAGS=-static", f"CPPFLAGS=-I{src}/libevent/compat"], cwd=src, env=env)  # musl has no sys/queue.h
+        run(["make", f"-j{jobs}", "LDFLAGS=-all-static"], cwd=src, env=env)
+        for n, f in (("lldpd", "src/daemon/lldpd"), ("lldpcli", "src/client/lldpcli")):
+            run([f"{CROSS}strip", str(src / f)])
+            shutil.copy2(src / f, TOOLS_BIN / n)
+    dst = stage / "usr/sbin"
+    dst.mkdir(parents=True, exist_ok=True)
+    for n in ("lldpd", "lldpcli"):
+        static_only(TOOLS_BIN / n)
+        shutil.copy2(TOOLS_BIN / n, dst / n)
+    conf = SFP_CORE / "peerwatch/peerwatch.conf"
+    if conf.exists():
+        shutil.copy2(conf, stage / "etc/peerwatch.conf")
+    else:
+        log(f"peerwatch.conf: {conf} absent, S07 uses its built-in defaults")
+    log(f"lldpd staged: lldpd {(dst / 'lldpd').stat().st_size} B, lldpcli {(dst / 'lldpcli').stat().st_size} B")
+
+
 def build_tools(jobs: int, stage: Path) -> None:
     """Static test tools (#84) into stage/usr/bin; each is built once into TOOLS_BIN (delete to rebuild)."""
     TOOLS_BIN.mkdir(parents=True, exist_ok=True)
@@ -421,6 +456,8 @@ def build(stage: Path, jobs: int = os.cpu_count() or 4, tools: bool = False) -> 
     build_nft(jobs, stage)
     build_bridge(jobs, stage)
     build_ethtool(jobs, stage)
+    (stage / "etc").mkdir(exist_ok=True)
+    build_lldpd(jobs, stage)
     if tools:
         build_tools(jobs, stage)
     shutil.copytree(SRC / "overlay", stage, symlinks=True, dirs_exist_ok=True)
