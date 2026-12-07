@@ -78,9 +78,11 @@ static int xe_pcs_config(struct phylink_pcs *pcs, unsigned int neg_mode, phy_int
 	u16 mode = bus && sfp_get_module_caps(bus)->port == PORT_DA ? 2 : 0;
 
 	if (us48_cfg_1g(p->cfg)) {	/* inband = CL37 AN; anything else = forced 1000BASE-X FD */
-		bool an = neg_mode == PHYLINK_PCS_NEG_INBAND_ENABLED;
+		bool an = neg_mode == PHYLINK_PCS_NEG_INBAND_ENABLED, sgmii = iface == PHY_INTERFACE_MODE_SGMII;
 
-		return p->an_1g == an ? 0 : us48_tsc_1g_an(p, an);
+		if (sgmii && p->ndev->phydev)	/* module PHY: SGMII AN bypass off or it never completes AN (#195) */
+			phy_modify(p->ndev->phydev, 0x1b, BIT(7), 0);
+		return p->an_1g == an && p->an_sgmii == sgmii ? 0 : us48_tsc_1g_an(p, an, sgmii);
 	}
 	if (p->fw_mode < 0 || mode == p->fw_mode)
 		return 0;
@@ -104,11 +106,11 @@ static void xe_pcs_link_up(struct phylink_pcs *pcs, unsigned int neg_mode, phy_i
 		us48_tsc_1g_linkup(p);
 }
 
-/* 10GBASE-R: no inband (0 = as without the op); 1000BASE-X: CL37 on or off; SGMII (copper SFP module PHY): forced 1G lane, no inband (#195). */
+/* 10GBASE-R: no inband (0 = as without the op); 1000BASE-X: CL37 on or off; SGMII (copper SFP module PHY): CL37 SGMII slave AN (#195). */
 static unsigned int xe_pcs_inband_caps(struct phylink_pcs *pcs, phy_interface_t iface)
 {
 	if (iface == PHY_INTERFACE_MODE_SGMII)
-		return LINK_INBAND_DISABLE;
+		return LINK_INBAND_ENABLE;
 	return iface == PHY_INTERFACE_MODE_1000BASEX ? LINK_INBAND_DISABLE | LINK_INBAND_ENABLE : 0;
 }
 
@@ -319,7 +321,7 @@ static int modphy_set(const char *val, const struct kernel_param *kp)
 		mutex_unlock(&u->mdio);
 		netdev_info(nd, "modphy tw %#x mask %#x <- %#x (was %#x): %d\n", a, b, c, v, ret);
 	} else if (!strcmp(op, "an") && n >= 3)	/* our lane CL37 AN on/off (the forced 1G lane = off) */
-		netdev_info(nd, "modphy an %u: %d\n", a, us48_tsc_1g_an(netdev_priv(nd), a));
+		netdev_info(nd, "modphy an %u: %d\n", a, us48_tsc_1g_an(netdev_priv(nd), a, true));
 	else if (!strcmp(op, "wp") && n >= 5)
 		netdev_info(nd, "modphy wp page %u reg %#x <- %#x: %d\n", a, b, c, phy_write_paged(ph, a, b, c));
 	else

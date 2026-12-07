@@ -118,6 +118,7 @@ struct us48_port {
 	bool copper_ready;		/* copper: MAC/PHY/VLAN bring-up done (first ndo_open) */
 	s8 fw_mode;			/* xe: lane FIRMWARE_MODE set (0 optic, 2 DAC); -1 = TSC not initialised */
 	s8 an_1g;			/* xe 1G: CL37 AN enabled on the lane; -1 = not configured */
+	bool an_sgmii;			/* xe 1G: the lane CL37 AN runs as SGMII slave (copper module PHY) */
 	struct phylink *pl;		/* xe: SFP cage (us48_cmic_phylink.c), NULL = no DT port node */
 	struct phylink_config plc;
 	struct phylink_pcs pcs;		/* the TSC lane */
@@ -250,7 +251,7 @@ int us48_tsc_rx_restart(struct us48_cmic *u, const struct port_cfg *c);
 int us48_tsc_fw_mode(struct us48_port *p, u16 mode);
 /* xe lane runs 1000BASE-X (hwdb speed_cap 1000, unless sfp_unit0_10g): 1G TSC mode, CL37 AN, XLMAC 1G (#78). */
 bool us48_cfg_1g(const struct port_cfg *c);
-int us48_tsc_1g_an(struct us48_port *p, bool an);
+int us48_tsc_1g_an(struct us48_port *p, bool an, bool sgmii);
 void us48_tsc_1g_an_restart(struct us48_port *p);
 int us48_tsc_1g_linkup(struct us48_port *p);
 int us48_xe_mac_1g(struct us48_cmic *u, const struct port_cfg *c);

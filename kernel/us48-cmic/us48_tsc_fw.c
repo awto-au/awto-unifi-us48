@@ -550,6 +550,10 @@ int us48_xe_mac_1g(struct us48_cmic *u, const struct port_cfg *c)
 #define  EN_AN_SETUP		BIT(14)
 #define  EN_AN_TYPES		GENMASK(11, 6)	/* CL37 BAM, CL73 BAM/HPAM/CL73, CL37 SGMII, CL37 (OM: all but CL37 cleared) */
 #define  EN_CL37		BIT(6)
+#define  EN_CL37_SGMII		BIT(7)
+/* CL37_BASE_ABIL for SGMII slave: master mode off (b1), speed b7:6 = 10 (1000M), FD b4; benched on SFP 2 (#195) */
+#define  CL37_SGMII_MASK	0x02c3
+#define  CL37_SGMII_SLAVE_1G	0x0090
 #define  EN_CL37_RESTART	BIT(1)
 #define CL37_BASE_ABIL_REG	0xc181
 #define CONTROLS_REG		0xc188
@@ -616,7 +620,7 @@ static int tsc_1g_rows(struct us48_cmic *u, u8 l, u16 reg)
  * the base page is received at 1.25 Gbaud; CL37 base ability FD only; PD_KX_EN so a forced-1G partner still links).
  * AN on with tsc1g_altcredit: stock order, the AN engine runs with credits/TX lane off and the uC credit table 0x0e10.
  */
-int us48_tsc_1g_an(struct us48_port *p, bool an)
+int us48_tsc_1g_an(struct us48_port *p, bool an, bool sgmii)
 {
 	struct us48_cmic *u = p->u;
 	u8 l = p->cfg->lane;
@@ -630,9 +634,11 @@ int us48_tsc_1g_an(struct us48_port *p, bool an)
 	if (!ret && an)
 		ret = tsc_one(u, l, PMA_CONTROL_REG, PMA_OVERRIDE_OS_MODE, PMA_OVERRIDE_OS_MODE) ?:
 		      tsc_one(u, l, ENABLES_REG, EN_AN_SETUP | EN_AN_TYPES | GENMASK(13, 12) | EN_CL37_RESTART, EN_AN_SETUP) ?:
-		      tsc_one(u, l, CL37_BASE_ABIL_REG, BIT(8) | BIT(4) | BIT(2), BIT(4)) ?:
+		      tsc_one(u, l, CL37_BASE_ABIL_REG, sgmii ? CL37_SGMII_MASK : BIT(8) | BIT(4) | BIT(2),
+			      sgmii ? CL37_SGMII_SLAVE_1G : BIT(4)) ?:
 		      tsc_one(u, l, CONTROLS_REG, CTRL_PD_KX_EN, CTRL_PD_KX_EN) ?:
-		      tsc_one(u, l, ENABLES_REG, EN_AN_TYPES | EN_CL37_RESTART, EN_CL37 | EN_CL37_RESTART) ?:
+		      tsc_one(u, l, ENABLES_REG, EN_AN_TYPES | EN_CL37_RESTART,
+			      (sgmii ? EN_CL37_SGMII : EN_CL37) | EN_CL37_RESTART) ?:
 		      tsc_one(u, l, ENABLES_REG, EN_CL37_RESTART, 0);
 	else if (!ret)
 		ret = tsc_one(u, l, PMA_CONTROL_REG, PMA_OVERRIDE_OS_MODE, 0) ?:
@@ -642,9 +648,12 @@ int us48_tsc_1g_an(struct us48_port *p, bool an)
 		ret = tsc_1g_tx_lane(u, l, true) ?: tsc_one(u, l, TX_CREDIT0_REG, CREDITENABLE, CREDITENABLE) ?:
 		      tsc_one(u, l, PMA_CONTROL_REG, RX_RSTB_LANE, RX_RSTB_LANE);
 	mutex_unlock(&u->mdio);
-	netdev_info(p->ndev, "1000BASE-X: CL37 AN %s%s: %d\n", an ? "on" : "off (forced 1G FD)", alt ? " (stock order)" : "", ret);
-	if (!ret)
+	netdev_info(p->ndev, "1000BASE-X: CL37 AN %s%s%s: %d\n", an ? "on" : "off (forced 1G FD)", sgmii ? " SGMII slave" : "",
+		    alt ? " (stock order)" : "", ret);
+	if (!ret) {
 		p->an_1g = an;
+		p->an_sgmii = sgmii;
+	}
 	return ret;
 }
 
