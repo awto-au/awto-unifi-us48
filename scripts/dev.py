@@ -1601,6 +1601,12 @@ def cmd_boot_link_check(extra: list[str]) -> int:
     return subprocess.call([sys.executable, str(REPO / "scripts/boot_link_check.py"), *extra], cwd=REPO)
 
 
+@command("ordered board regression (selftest, boot log, copper, switchdev, stp, route/nat/fw): PASS/WARN/FAIL/NOTRUN + CSV; "
+         "datapath checks = full regression, use --only for a scoped run", args="[--only ids] [--list] [--dry-run] [--selftest]", kind="action")
+def cmd_canary(extra: list[str]) -> int:
+    return subprocess.call([sys.executable, str(REPO / "scripts/canary.py"), *extra], cwd=REPO)
+
+
 @command("run the guard self-tests: storm_watch, flash_guard, board_guard (no board, no NIC, no relay)", kind="meta")
 def cmd_guard_selftest(_extra: list[str]) -> int:
     return run_step("guard-selftest")
