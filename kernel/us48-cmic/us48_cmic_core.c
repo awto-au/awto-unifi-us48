@@ -945,7 +945,7 @@ static void rx_arm(struct us48_cmic *u)
 	u->rx_dcb[16 * RX_RING] = cpu_to_le32(u->rx_dcb_dma);
 	u->rx_dcb[16 * RX_RING + 1] = cpu_to_le32(DCB_W1_CHAIN | DCB_W1_RELOAD);
 	u->rx_next = 0;
-	dma_sync_single_for_device(u->dma_dev, u->rx_buf_dma, RX_RING * BUF_SZ, DMA_FROM_DEVICE);
+	dma_sync_single_for_device(u->dma_dev, u->rx_buf_dma, RX_RING * BUF_SZ, DMA_BIDIRECTIONAL);
 	wmb();
 	wr(u, DMA_CTRL(RX_CH), rd(u, DMA_CTRL(RX_CH)) & ~DMA_EN);
 	wr(u, DMA_STAT_CLR, BIT(RX_CH));
@@ -953,7 +953,7 @@ static void rx_arm(struct us48_cmic *u)
 	wr(u, DMA_CTRL(RX_CH), rd(u, DMA_CTRL(RX_CH)) | DMA_EN);
 }
 
-static struct us48_port *port_by_lport(struct us48_cmic *u, unsigned int lport)
+struct us48_port *us48_port_by_lport(struct us48_cmic *u, unsigned int lport)
 {
 	int i;
 
@@ -1004,11 +1004,11 @@ static void rx_one(struct us48_cmic *u, int i)
 	u32 w12 = le32_to_cpu(u->rx_dcb[16 * i + 12]);
 	u8 *d = u->rx_buf + i * BUF_SZ;
 	unsigned int len = w15 & 0xffff;
-	struct us48_port *p = port_by_lport(u, w12 & 0xff);
+	struct us48_port *p = us48_port_by_lport(u, w12 & 0xff);
 	struct net_device *nd;
 	struct sk_buff *skb;
 
-	dma_sync_single_for_cpu(u->dma_dev, u->rx_buf_dma + i * BUF_SZ, rx_sync_len(u, i), DMA_FROM_DEVICE);
+	dma_sync_single_for_cpu(u->dma_dev, u->rx_buf_dma + i * BUF_SZ, rx_sync_len(u, i), DMA_BIDIRECTIONAL);
 	if (rx_dump) {
 		rx_dump--;
 		dev_info(u->dev, "RX dcb%d len %u src %u w15 %08x mh %08x %08x %08x %08x da %pM sa %pM et %04x\n", i, len,
@@ -1061,13 +1061,8 @@ static void tx_wake_all(struct us48_cmic *u)
 		netif_wake_queue(u->port[i]->ndev);
 }
 
-static __le32 *tx_slot_dcb(struct us48_cmic *u, unsigned int n)
-{
-	return u->tx_dcb + 32 * (n % TX_RING);
-}
-
 /* Start the next chain of queued frames (contiguous slots) if the engine is idle; tx_lock held. */
-static void tx_launch(struct us48_cmic *u)
+void us48_tx_launch(struct us48_cmic *u)
 {
 	unsigned int s = u->tx_run, end, i;
 
@@ -1075,7 +1070,7 @@ static void tx_launch(struct us48_cmic *u)
 		return;
 	end = min(u->tx_head, s + TX_RING - s % TX_RING);
 	for (i = s; i < end - 1; i++)
-		tx_slot_dcb(u, i)[17] |= cpu_to_le32(DCB_W1_CHAIN);
+		us48_tx_slot_dcb(u, i)[17] |= cpu_to_le32(DCB_W1_CHAIN);
 	wmb();
 	wr(u, DMA_DESC(TX_CH), u->tx_dcb_dma + 128 * (s % TX_RING));
 	wr(u, DMA_CTRL(TX_CH), rd(u, DMA_CTRL(TX_CH)) | DMA_EN);
@@ -1083,7 +1078,7 @@ static void tx_launch(struct us48_cmic *u)
 }
 
 /* Complete finished frames in order, then launch what is queued; tx_lock held. */
-static void __tx_reap(struct us48_cmic *u)
+void us48_tx_reap_locked(struct us48_cmic *u)
 {
 	bool reaped = false;
 
@@ -1091,7 +1086,7 @@ static void __tx_reap(struct us48_cmic *u)
 		unsigned int n = u->tx_tail;
 		struct net_device *nd = u->port[u->tx_meta[n % TX_RING] >> 16]->ndev;
 
-		if (!(le32_to_cpu(READ_ONCE(tx_slot_dcb(u, n)[31])) & DCB_W15_DONE))
+		if (!(le32_to_cpu(READ_ONCE(us48_tx_slot_dcb(u, n)[31])) & DCB_W15_DONE))
 			break;
 		nd->stats.tx_packets++;
 		nd->stats.tx_bytes += u->tx_meta[n % TX_RING] & 0xffff;
@@ -1103,7 +1098,7 @@ static void __tx_reap(struct us48_cmic *u)
 	if (u->tx_tail == u->tx_run) {		/* chain finished: stop the channel before the next one */
 		wr(u, DMA_CTRL(TX_CH), rd(u, DMA_CTRL(TX_CH)) & ~DMA_EN);
 		wr(u, DMA_STAT_CLR, BIT(TX_CH));
-		tx_launch(u);
+		us48_tx_launch(u);
 	}
 	tx_wake_all(u);
 }
@@ -1111,7 +1106,7 @@ static void __tx_reap(struct us48_cmic *u)
 static void tx_reap(struct us48_cmic *u)
 {
 	spin_lock(&u->tx_lock);
-	__tx_reap(u);
+	us48_tx_reap_locked(u);
 	spin_unlock(&u->tx_lock);
 }
 
@@ -1306,15 +1301,19 @@ static int us48_poll(struct napi_struct *napi, int budget)
 	tx_reap(u);
 	while (done < budget) {
 		int i = u->rx_next;
+		u32 w15 = le32_to_cpu(READ_ONCE(u->rx_dcb[16 * i + 15]));
 
-		if (!(le32_to_cpu(READ_ONCE(u->rx_dcb[16 * i + 15])) & DCB_W15_DONE)) {
+		if (!(w15 & DCB_W15_DONE)) {
 			if (done || !rx_skip_holes(u))
 				break;
 			continue;
 		}
 		dma_rmb();
-		rx_one(u, i);
-		dma_sync_single_for_device(u->dma_dev, u->rx_buf_dma + i * BUF_SZ, rx_sync_len(u, i), DMA_FROM_DEVICE);
+		if (!(READ_ONCE(us48_zc) && us48_zc_rx(u, i, w15))) {	/* zc hit: slot already synced + queued */
+			rx_one(u, i);
+			dma_sync_single_for_device(u->dma_dev, u->rx_buf_dma + i * BUF_SZ, rx_sync_len(u, i),
+						   DMA_BIDIRECTIONAL);
+		}
 		u->rx_dcb[16 * i + 15] = 0;	/* hand the slot back */
 		if (i == 0)	/* RELOAD DONE is written before slot 0 fills; clearing at slot 255 raced it (#56) */
 			u->rx_dcb[16 * RX_RING + 15] = 0;
@@ -1322,6 +1321,8 @@ static int us48_poll(struct napi_struct *napi, int budget)
 		u->rx_next = (i + 1) % RX_RING;
 		done++;
 	}
+	if (u->zc_kick)
+		us48_zc_kick(u);
 	/* Engine halted with every filled slot consumed: restart it from DCB 0. */
 	if (!done && !READ_ONCE(u->quiesced) && !(le32_to_cpu(READ_ONCE(u->rx_dcb[16 * u->rx_next + 15])) & DCB_W15_DONE) &&
 	    !(rd(u, DMA_STAT) & DMA_ACTIVE(RX_CH)))
@@ -1367,7 +1368,7 @@ static netdev_tx_t us48_xmit(struct sk_buff *skb, struct net_device *nd)
 		return NETDEV_TX_OK;
 	}
 	spin_lock(&u->tx_lock);
-	__tx_reap(u);
+	us48_tx_reap_locked(u);
 	if (u->tx_head - u->tx_tail >= TX_RING) {
 		for (i = 0; i < u->nports; i++)
 			netif_stop_queue(u->port[i]->ndev);
@@ -1376,7 +1377,7 @@ static netdev_tx_t us48_xmit(struct sk_buff *skb, struct net_device *nd)
 	}
 	n = u->tx_head % TX_RING;
 	buf = u->tx_buf + n * BUF_SZ;
-	dcb = tx_slot_dcb(u, n);
+	dcb = us48_tx_slot_dcb(u, n);
 	memset(buf, 0, len + 16);		/* DCB1 reads buf[16, len + 8) */
 	skb_copy_bits(skb, 0, buf, 12);
 	skb_copy_bits(skb, 12, buf + 16, skb->len - 12);
@@ -1398,7 +1399,7 @@ static netdev_tx_t us48_xmit(struct sk_buff *skb, struct net_device *nd)
 	if (u->tx_head - u->tx_tail >= TX_RING)	/* stopped only when the ring is full; __tx_reap wakes */
 		for (i = 0; i < u->nports; i++)
 			netif_stop_queue(u->port[i]->ndev);
-	tx_launch(u);
+	us48_tx_launch(u);
 	spin_unlock(&u->tx_lock);
 	dev_consume_skb_any(skb);
 	return NETDEV_TX_OK;
@@ -1410,7 +1411,7 @@ static void us48_tx_timeout(struct net_device *nd, unsigned int txq)
 	struct us48_cmic *u = p->u;
 
 	netdev_err(nd, "TX stuck: DMA_STAT %08x CTRL %08x dcb1 w15 %08x\n", rd(u, DMA_STAT),
-		   rd(u, DMA_CTRL(TX_CH)), le32_to_cpu(tx_slot_dcb(u, u->tx_tail)[31]));
+		   rd(u, DMA_CTRL(TX_CH)), le32_to_cpu(us48_tx_slot_dcb(u, u->tx_tail)[31]));
 	spin_lock_bh(&u->tx_lock);
 	dma_abort(u, TX_CH);
 	nd->stats.tx_errors += u->tx_head - u->tx_tail;
@@ -1564,6 +1565,7 @@ static const struct net_device_ops us48_netdev_ops = {
 	.ndo_tx_timeout		= us48_tx_timeout,
 	.ndo_set_mac_address	= us48_set_mac,
 	.ndo_validate_addr	= eth_validate_addr,
+	.ndo_setup_tc		= us48_zc_setup_tc,
 #if IS_ENABLED(CONFIG_NET_SWITCHDEV)
 	.ndo_get_port_parent_id	= us48_sw_parent_id,
 	.ndo_fdb_dump		= us48_sw_fdb_dump,
@@ -1615,6 +1617,7 @@ void us48_remove_common(struct us48_cmic *u)
 {
 	int i;
 
+	us48_zc_unit_exit(u);
 	schan_unit_set(u, false);
 	us48_led_unit_exit(u);
 	us48_pwr_xe_stop(u);
@@ -1765,7 +1768,8 @@ int us48_probe_common(struct device *dev, struct device *dma_dev, void __iomem *
 
 	u->rx_dcb = us48_alloc_coh(dev, dma_dev, (RX_RING + 1) * 64, &u->rx_dcb_dma);
 	/* Data buffers are cached pages + streaming syncs: CPU copies out of uncached coherent memory cost ~1.4 us/byte (#46). */
-	u->rx_buf = us48_alloc_buf(dev, dma_dev, RX_RING * BUF_SZ, &u->rx_buf_dma, DMA_FROM_DEVICE);
+	/* Bidirectional: the zc fast path rewrites headers in RX slots and transmits from them (#208). */
+	u->rx_buf = us48_alloc_buf(dev, dma_dev, RX_RING * BUF_SZ, &u->rx_buf_dma, DMA_BIDIRECTIONAL);
 	u->tx_dcb = us48_alloc_coh(dev, dma_dev, TX_RING * 128, &u->tx_dcb_dma);
 	u->tx_buf = us48_alloc_buf(dev, dma_dev, TX_RING * BUF_SZ, &u->tx_buf_dma, DMA_TO_DEVICE);
 	if (!u->rx_dcb || !u->rx_buf || !u->tx_dcb || !u->tx_buf)
@@ -1881,6 +1885,7 @@ int us48_probe_common(struct device *dev, struct device *dma_dev, void __iomem *
 	us48_led_unit_init(u);
 	us48_pwr_xe_start(u);
 	schan_unit_set(u, true);
+	us48_zc_unit_init(u);
 	if (tsc_log)
 		us48_tsc_dump(u);
 	return 0;

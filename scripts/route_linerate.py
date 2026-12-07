@@ -2,10 +2,11 @@
 """route_linerate — board routing / NAT throughput with both endpoints off the board (#203, #40).
 
 Path: Selwyn macvlan on enp8s0 in netns `rla` (10.99.1.1) -> sw1 -> xe50 (10.99.1.254) -> board IP forward -> ge4 (10.99.2.254) -> Selwyn macvlan on enp6s0 in netns `rl` (10.99.2.2).
-- Cases: route, nat (nft masquerade out xe50), each without and with the nft software flowtable.
+- Cases: route, nat (nft masquerade out xe50), each without and with the nft software flowtable (-ft), and with the
+  flowtable `flags offload` feeding the us48_cmic zero-copy fast path (-zc: `zc=1` for the case, 0 after; #208).
 - Both ends are macvlans in netns: the host firewall drops 5201 from a routed subnet, and a moved physical NIC takes up to 90 s to come back after `netns del`; iperf3 client in `rl`, server in `rla`, both directions (-R), board CPU busy % and die temps per run.
 - Board changes undone after the run: test addresses, nft table `rl`, ip_forward back to its old value, ge4 down.
-Usage: scripts/route_linerate.py [--secs 10] [--only route,nat,route-ft,nat-ft]. Log: tmp/logs/route_linerate.log
+Usage: scripts/route_linerate.py [--secs 10] [--only route,nat,route-ft,nat-ft,route-zc,nat-zc]. Log: tmp/logs/route_linerate.log
 """
 import argparse
 import json
@@ -33,7 +34,8 @@ H_A, B_A, B_B, H_B = "10.99.1.1", "10.99.1.254", "10.99.2.254", "10.99.2.2"   # 
 BOARD_CMD_S = 15        # one board command: busybox/nft/modprobe < 1 s; ssh setup ~1 s
 DIE = "cat /sys/class/thermal/thermal_zone*/temp"
 MODULES = "nf_conntrack nf_nat nf_tables nft_ct nft_chain_nat nft_nat nft_masq nf_flow_table nf_flow_table_inet nft_flow_offload"
-CASES = ["route", "route-ft", "nat", "nat-ft"]
+CASES = ["route", "route-ft", "nat", "nat-ft", "route-zc", "nat-zc"]
+ZC = "/sys/module/us48_cmic/parameters/zc"
 
 
 def log(msg: str) -> None:
@@ -74,8 +76,9 @@ def iperf(secs: int, reverse: bool) -> float:
 
 def nft_rules(case: str) -> str:
     r = "table inet rl {\n"
-    if case.endswith("-ft"):
-        r += f"  flowtable ft {{ hook ingress priority 0; devices = {{ xe50, {PORT} }}; }}\n"
+    if case.endswith(("-ft", "-zc")):
+        offload = " flags offload;" if case.endswith("-zc") else ""
+        r += f"  flowtable ft {{ hook ingress priority 0; devices = {{ xe50, {PORT} }};{offload} }}\n"
         r += "  chain fw { type filter hook forward priority 0; meta l4proto tcp flow add @ft; }\n"
     if case.startswith("nat"):
         r += "  chain natpost { type nat hook postrouting priority 100; oifname xe50 ip saddr 10.99.2.0/24 masquerade; }\n"
@@ -125,6 +128,7 @@ def main() -> int:
         log(f"ping ok after {i + 1} tries")
         for case in cases:
             board("nft delete table inet rl 2>/dev/null; true")
+            board(f"echo {int(case.endswith('-zc'))} > {ZC}")
             if case != "route":
                 board(f"nft -f - <<'EOF'\n{nft_rules(case)}EOF")
             for rev in (False, True):
@@ -137,6 +141,8 @@ def main() -> int:
                 c1 = cpu_sample()
                 d = "uplink->front" if rev else "front->uplink"
                 log(f"RESULT {case:8} {d}: {mbps:.0f} Mb/s, board CPU busy {busy_pct(c0, c1):.1f} %, die {board(DIE).split()[-2:]}")
+                if case.endswith("-zc"):
+                    log(f"zc_stats: {board('cat /sys/module/us48_cmic/parameters/zc_stats').strip()}")
     finally:
         # a netns with a live process keeps enp6s0 captive after `netns del`: kill its pids first
         for ns in (NS, NSA):
@@ -144,7 +150,7 @@ def main() -> int:
             if pids:
                 sh(["sudo", "kill", "-9"] + pids, check=False)
             sh(["sudo", "ip", "netns", "del", ns], check=False)
-        board(f"nft delete table inet rl 2>/dev/null; echo {fwd_old} > /proc/sys/net/ipv4/ip_forward; "
+        board(f"nft delete table inet rl 2>/dev/null; echo 0 > {ZC}; echo {fwd_old} > /proc/sys/net/ipv4/ip_forward; "
               f"ip addr del {B_A}/24 dev xe50; ip addr del {B_B}/24 dev {PORT}; ip link set {PORT} down", check=False)
         log("teardown done")
     return 0

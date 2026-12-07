@@ -63,9 +63,27 @@ Source model: awto-tl-st1008f docs: [NAT-STACKS.md](https://github.com/awto-au/a
 | ECMP | `ECMP_PTR0`/`ECMP_NH_INFO` (FP policy) | | likely unused |
 
 - Rewrite capability (#13): routing rewrites DA (`EGR_L3_NEXT_HOP.MAC_ADDRESS`), SA (`EGR_L3_INTF.MAC_ADDRESS`), VLAN, TTL. `FP_POLICY_TABLE` (2048), `EFP_POLICY_TABLE` (512) and `VFP_POLICY_TABLE` (512) list actions for priority, DSCP/ECN, drop, copy to CPU, redirection, L2/VLAN change (`G_L3SW_CHANGE_MACDA_OR_VLAN`), mirror, meters, counters: no source/destination IP or L4 port rewrite action. Same conclusion as TL-ST1008F #58/#68. Plan: confirm with the #13 live probes; until then NAT is CPU + software flowtable, ASIC L3 only for plain routing.
-- No `TC_SETUP_FT` hardware flowtable for NAT then: `nft flow add` stays software (`nf_flow_table`), as measured by `flowtable`.
+- No ASIC NAT, so `TC_SETUP_FT` feeds the CPU zero-copy fast path below, not ASIC tables.
 - Steps, in order (each a separate issue/decision, none started):
   - Measure the CPU baseline with `route_nat_fw_test.py` (this tool) and the CPU-port budget (#40, #17).
   - Read-only probe: `L3_IIF`, `L3_DEFIP_128`, tunnel tables present or fused/pruned (#13).
   - Which stock init writes L3 tables / enable bits (`init-phases-u0.md`, `init-phases-u1.md`).
   - Driver: FIB/neighbour notifier mirror into `L3_DEFIP`/`L3_ENTRY_*` + next-hop tables; unit 1 needs module-id/HiGig next hops (#57).
+
+## Zero-copy fast path (`us48_cmic.zc`, #208 row 1)
+
+Model: st1008f `300-39` (`zc=1`). Code: `kernel/us48-cmic/us48_cmic_zc.c`.
+
+- Flows: nftables flowtable `flags offload` -> `ndo_setup_tc(TC_SETUP_FT)` on each us48 port of the flowtable; one refcounted callback per flow block. Accepted: IPv4 TCP/UDP, ingress and egress both us48 ports, rewrites of MACs, IPv4 addresses, L4 ports (whole fields). Rejected (stay software): VLAN/PPPoE/tunnel actions, other ports, partial masks.
+- Stats: per-flow deltas + `lastused` on `FLOW_CLS_STATS`: conntrack counters and timeouts refresh.
+- Stays in the stack: SYN/FIN/RST, IP options, fragments, TTL <= 1, non-IPv4, frames with a tag other than the port's RX VLAN, ports in an offloaded bridge, egress down / frame over egress MTU, flow misses.
+- Per hit, in NAPI, no skb: sync the first 64 B of the RX slot for the CPU, parse, hash lookup (5-tuple + ingress port), rewrite MACs, NAT address/port, TTL with incremental checksums, clean the 64 B, queue on the egress port's unit TX ring from the RX slot. The 2-DCB TX split (DA+SA, then from the ethertype) drops the RX VLAN tag without moving bytes. Payload lines never enter the cache.
+- Cross-unit (e.g. xe50 unit 1 -> ge4 unit 0): the RX ring is `dma_map`ped once for the other unit's DMA device (both rings below 128 MiB); TX on the egress unit reads the RX slot directly. No copy. Mapping logged at first cross-unit flow; `zc_stats` shows it.
+- TX launch: frames queued during one poll go out as one chain at the end of the poll (`us48_zc_kick`).
+- RX buffers are mapped `DMA_BIDIRECTIONAL` (headers written by the CPU, read by TX DMA); slow-path RX hand-back sync is now a clean instead of an invalidate.
+- Limits:
+  - The RX engine does not honour DONE bits: a frame still queued on a TX ring is overwritten if the RX ring laps it (256 more frames before its TX DMA reads it). TX ring = 64 frames; full ring = fall back to the stack (`busy`).
+  - The flowtable keeps our callback after our netdevs unregister: the callback pins `us48_cmic`, so `rmmod` waits for `nft delete table`.
+  - IPv4 only; no VLAN push/pop.
+- Controls: `/sys/module/us48_cmic/parameters/zc` (0 default), `zc_stats` (`fwd`, `xunit`, `miss` = candidate without flow, `skip` = not a candidate, `busy`, `nomap`, flow adds/rejects/dels, binds; per-unit ring map). Reject reasons logged rate-limited.
+- Test: `scripts/route_linerate.py --only nat-ft,nat-zc,route-ft,route-zc` (cases `-zc` = flowtable `flags offload` + `zc=1`). Results: #208.

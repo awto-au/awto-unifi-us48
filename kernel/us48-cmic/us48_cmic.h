@@ -224,7 +224,29 @@ struct us48_cmic {
 	bool hg_was_up;			/* us48_higig_up done once since cold init: unit 0 TX dies on a second one (#201) */
 	u32 vflush;			/* lports with a removed bridge VID: dynamic L2X entries to flush; rtnl */
 	struct work_struct vflush_work;
+	dma_addr_t zc_xdma;		/* zc: rx_buf in the other unit's DMA space (cross-unit TX from RX slots) */
+	bool zc_xok;			/* zc_xdma mapped; zc_mutex */
+	u8 zc_kick;			/* zc: bit = unit whose TX ring got frames this poll, launched at its end */
 };
+
+/* TX ring slot n: 2 DCBs (module header + DA/SA, rest of the frame) */
+static inline __le32 *us48_tx_slot_dcb(struct us48_cmic *u, unsigned int n)
+{
+	return u->tx_dcb + 32 * (n % TX_RING);
+}
+
+/* Core TX ring + RX helpers (us48_cmic_core.c) shared with the zc fast path; tx_lock held for the tx_* ones. */
+struct us48_port *us48_port_by_lport(struct us48_cmic *u, unsigned int lport);
+void us48_tx_reap_locked(struct us48_cmic *u);
+void us48_tx_launch(struct us48_cmic *u);
+
+/* Zero-copy IPv4 route/NAT fast path (us48_cmic_zc.c, docs/route-nat-fw.md, #208): flows from the nft flowtable (TC_SETUP_FT). */
+extern bool us48_zc;
+bool us48_zc_rx(struct us48_cmic *u, int i, u32 w15);	/* NAPI: true = slot i forwarded (synced, queued) */
+void us48_zc_kick(struct us48_cmic *u);			/* NAPI, end of poll: launch the TX rings it queued to */
+int us48_zc_setup_tc(struct net_device *nd, enum tc_setup_type type, void *type_data);
+void us48_zc_unit_init(struct us48_cmic *u);		/* end of probe */
+void us48_zc_unit_exit(struct us48_cmic *u);		/* start of remove: flows of the unit gone, maps undone */
 
 /* Second chip (unit 1, PCIe): SFP+ 1/2 plus copper test ports. */
 extern const struct port_cfg us48_unit1_cfgs[];
