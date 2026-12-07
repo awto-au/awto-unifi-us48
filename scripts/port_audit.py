@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""port_audit: every front port in one table: netdev link/MAC state + counters, PoE state (docs/poe.md), anomalies flagged (#195).
+"""port_audit: every front port in one table: netdev link/MAC state + counters, PoE state (docs/poe.md), anomalies flagged.
 
 Usage: scripts/port_audit.py [--expect ge1,ge8,ge17,ge32,ge41,ge40]
 - One ssh round trip reads sysfs on the board (no writes): per netdev operstate/carrier/speed/duplex/carrier_changes + rx/tx packets, errors, drops;
