@@ -963,6 +963,40 @@ static struct us48_port *port_by_lport(struct us48_cmic *u, unsigned int lport)
 	return NULL;
 }
 
+/* RX bytes the engine wrote into slot i: syncs cover only these, not the whole 2 KiB slot (#203). */
+static unsigned int rx_sync_len(struct us48_cmic *u, int i)
+{
+	unsigned int len = le32_to_cpu(u->rx_dcb[16 * i + 15]) & 0xffff;
+
+	return clamp_t(unsigned int, len, 16, BUF_SZ);
+}
+
+/*
+ * Overrun: the RELOAD ring laps the CPU, and our hand-back can clear a slot the engine just refilled. rx_next then
+ * waits on a hole while later slots fill: RX dead (#209). Skip to the next done slot. Full scan = 257 uncached reads,
+ * so at most once per jiffy and only from an empty poll.
+ */
+static bool rx_skip_holes(struct us48_cmic *u)
+{
+	unsigned int k;
+
+	if (u->rx_hole_scan == jiffies)
+		return false;
+	u->rx_hole_scan = jiffies;
+	for (k = 1; k < RX_RING; k++) {
+		unsigned int j = (u->rx_next + k) % RX_RING;
+
+		if (le32_to_cpu(READ_ONCE(u->rx_dcb[16 * j + 15])) & DCB_W15_DONE) {
+			if (j < u->rx_next)	/* skipped past slot 0: its RELOAD DONE would never be cleared */
+				u->rx_dcb[16 * RX_RING + 15] = 0;
+			u->rx_holes += k;
+			u->rx_next = j;
+			return true;
+		}
+	}
+	return false;
+}
+
 /* One received DCB -> skb on the port it came from: drop the 4 CRC bytes and our VLAN tag if present. */
 static void rx_one(struct us48_cmic *u, int i)
 {
@@ -974,7 +1008,7 @@ static void rx_one(struct us48_cmic *u, int i)
 	struct net_device *nd;
 	struct sk_buff *skb;
 
-	dma_sync_single_for_cpu(u->dma_dev, u->rx_buf_dma + i * BUF_SZ, BUF_SZ, DMA_FROM_DEVICE);
+	dma_sync_single_for_cpu(u->dma_dev, u->rx_buf_dma + i * BUF_SZ, rx_sync_len(u, i), DMA_FROM_DEVICE);
 	if (rx_dump) {
 		rx_dump--;
 		dev_info(u->dev, "RX dcb%d len %u src %u w15 %08x mh %08x %08x %08x %08x da %pM sa %pM et %04x\n", i, len,
@@ -1201,8 +1235,8 @@ static int dma_irq_stats_get(char *buf, const struct kernel_param *kp)
 		struct us48_cmic *u = READ_ONCE(schan_units[i]);
 
 		if (u)
-			n += sysfs_emit_at(buf, n, "unit %d: mode %u irq_dis %lx nopend %d\n", i, u->irq_mode, u->irq_dis,
-					   atomic_read(&u->irq_nopend));
+			n += sysfs_emit_at(buf, n, "unit %d: mode %u irq_dis %lx nopend %d rx_holes %u\n", i, u->irq_mode,
+					   u->irq_dis, atomic_read(&u->irq_nopend), u->rx_holes);
 	}
 	return n;
 }
@@ -1273,11 +1307,14 @@ static int us48_poll(struct napi_struct *napi, int budget)
 	while (done < budget) {
 		int i = u->rx_next;
 
-		if (!(le32_to_cpu(READ_ONCE(u->rx_dcb[16 * i + 15])) & DCB_W15_DONE))
-			break;
+		if (!(le32_to_cpu(READ_ONCE(u->rx_dcb[16 * i + 15])) & DCB_W15_DONE)) {
+			if (done || !rx_skip_holes(u))
+				break;
+			continue;
+		}
 		dma_rmb();
 		rx_one(u, i);
-		dma_sync_single_for_device(u->dma_dev, u->rx_buf_dma + i * BUF_SZ, BUF_SZ, DMA_FROM_DEVICE);
+		dma_sync_single_for_device(u->dma_dev, u->rx_buf_dma + i * BUF_SZ, rx_sync_len(u, i), DMA_FROM_DEVICE);
 		u->rx_dcb[16 * i + 15] = 0;	/* hand the slot back */
 		if (i == 0)	/* RELOAD DONE is written before slot 0 fills; clearing at slot 255 raced it (#56) */
 			u->rx_dcb[16 * RX_RING + 15] = 0;
@@ -1291,8 +1328,16 @@ static int us48_poll(struct napi_struct *napi, int budget)
 		rx_arm(u);
 	if (skb_queue_len(&u->skb_pool) < SKB_POOL / 2)
 		schedule_work(&u->pool_work);
-	if (done < budget && napi_complete_done(napi, done) && u->irq_mode)
+	if (done < budget && napi_complete_done(napi, done) && u->irq_mode) {
+		/* A latch set while the edge IRQ was disabled stays high and never edges again: RX dead until a TX IRQ
+		 * (#209). Clear the latches, rearm, then recheck what the clear may have hidden. */
+		if (u->irq_mode == 1)
+			wr(u, DMA_STAT_CLR, BIT(RX_CH) | BIT(TX_CH));
 		us48_dma_irq_rearm(u);
+		if ((le32_to_cpu(READ_ONCE(u->rx_dcb[16 * u->rx_next + 15])) & DCB_W15_DONE) ||
+		    READ_ONCE(u->tx_head) != READ_ONCE(u->tx_tail))
+			napi_schedule(napi);
+	}
 	return done;
 }
 
@@ -1301,7 +1346,7 @@ static enum hrtimer_restart us48_poll_timer(struct hrtimer *t)
 	struct us48_cmic *u = container_of(t, struct us48_cmic, poll_timer);
 
 	napi_schedule(&u->napi);
-	hrtimer_forward_now(t, ns_to_ktime(POLL_NS));
+	hrtimer_forward_now(t, ns_to_ktime(u->irq_mode ? KICK_NS : POLL_NS));
 	return HRTIMER_RESTART;
 }
 
@@ -1428,6 +1473,7 @@ static int us48_open(struct net_device *nd)
 		napi_enable(&u->napi);
 		if (u->irq_mode) {
 			us48_dma_irq_enable(u);
+			hrtimer_start(&u->poll_timer, ns_to_ktime(KICK_NS), HRTIMER_MODE_REL);
 		} else {
 			hrtimer_start(&u->poll_timer, ns_to_ktime(POLL_NS), HRTIMER_MODE_REL);
 		}

@@ -40,6 +40,8 @@
 #define ABORT_TIMEOUT_US	10000
 /* Unit 1 (PCIe, no IRQ route yet, #170): poll every 1 ms; NAPI drains the ring. Unit 0 uses the DMA interrupts. */
 #define POLL_NS			(1000 * 1000)
+/* IRQ mode backstop kick: a stalled RX ring raises no interrupt (#209); 100 ms bounds the outage, ~0 CPU */
+#define KICK_NS			(100 * 1000 * 1000)
 /* Copper carrier once a second: a link change needs no faster reaction. xe ports: phylink's 1 s PCS poll. */
 
 #define TX_CH			0
@@ -216,6 +218,8 @@ struct us48_cmic {
 	struct us48_ledu *leds;		/* LEDUP0 port LEDs (us48_cmic_led.c), NULL = none */
 	u32 v1_vt[4], v1_ev[3];		/* VLAN_TAB/EGR_VLAN[1] before a VLAN-aware bridge took VID 1; rtnl */
 	bool v1_held;
+	u32 rx_holes;			/* RX slots skipped after an overrun hole (#209) */
+	unsigned long rx_hole_scan;	/* jiffies of the last hole scan */
 	u32 rx_foreign;			/* RX copies from HiGig 28/29 (the other unit's floods), dropped: no netdev */
 	bool hg_was_up;			/* us48_higig_up done once since cold init: unit 0 TX dies on a second one (#201) */
 	u32 vflush;			/* lports with a removed bridge VID: dynamic L2X entries to flush; rtnl */
