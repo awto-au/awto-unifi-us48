@@ -9,6 +9,18 @@ mount -t devpts devpts /dev/pts
 mount -t tmpfs tmpfs /tmp
 mount -t tmpfs tmpfs /run
 hostname us48
+# /config = awto-cfg (1 MiB jffs2, #199). No marker after mount (blank, old scratch, or mount fails) -> erase + remount.
+mkdir -p /config
+M=$(grep '"awto-cfg"' /proc/mtd | cut -d: -f1)
+if [ -n "$M" ]; then
+	mount -t jffs2 $M /config 2>/dev/null
+	if [ ! -e /config/.awto-cfg ]; then
+		umount /config 2>/dev/null
+		echo "rc: formatting /config ($M)" > /dev/kmsg
+		flash_eraseall -j -q /dev/$M && mount -t jffs2 $M /config && touch /config/.awto-cfg
+	fi
+fi
+grep -q ' /config jffs2' /proc/mounts || echo "rc: /config not mounted, settings will not persist" > /dev/kmsg
 # SP805 armed by awto-uboot (~46 s): the kernel driver feeds it (WATCHDOG_HANDLE_BOOT_ENABLED) until something opens /dev/watchdog
 syslogd -O /tmp/messages -s 256	# no SysV IPC in the kernel, so no logread; before the rc.d scripts so their logger lines land
 for s in /etc/rc.d/S*; do

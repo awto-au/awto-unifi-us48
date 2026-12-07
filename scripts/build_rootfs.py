@@ -104,6 +104,7 @@ BUSYBOX_OPTS = {
     "SH_IS_ASH": "y", "ASH": "y", "ASH_JOB_CONTROL": "y", "FEATURE_EDITING": "y",
     "INIT": "y", "FEATURE_USE_INITTAB": "y", "FEATURE_INIT_SYSLOG": "n", "HALT": "y", "POWEROFF": "y", "REBOOT": "y",
     "FEATURE_SYSTEMD": "n", "FEATURE_INSTALLER": "n", "PING": "y", "TRACEROUTE": "n", "WGET": "n",
+    "FLASH_ERASEALL": "y",  # first-boot format of /config (awto-cfg, #199)
 }
 
 
@@ -429,14 +430,6 @@ def build(stage: Path, jobs: int = os.cpu_count() or 4, tools: bool = False) -> 
     (stage / "root").chmod(0o700)
     (stage / "root/.ssh").chmod(0o700)
     (stage / "root/.ssh/authorized_keys").chmod(0o600)
-    # Fixed host key (initramfs: -R would make a new one every boot). Kept out of git in private/; absent -> -R fallback.
-    hk = ROOT / "private/dropbear/dropbear_ed25519_host_key"
-    if hk.exists():
-        shutil.copy2(hk, stage / "etc/dropbear" / hk.name)
-        (stage / "etc/dropbear" / hk.name).chmod(0o600)
-        log(f"dropbear host key: {hk}")
-    else:
-        log(f"dropbear host key: none at {hk}, board generates one per boot")
     size = sum(f.stat().st_size for f in stage.rglob("*") if f.is_file() and not f.is_symlink())
     log(f"rootfs staged in {stage}: {size} B of files (before modules/firmware)")
 

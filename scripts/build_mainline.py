@@ -67,7 +67,7 @@ CROSS = "arm-linux-gnu-"  # dnf: gcc-arm-linux-gnu binutils-arm-linux-gnu
 VENV = ROOT / "tmp/dtschema-venv"
 VENV_BIN = VENV / "bin"
 DTSCHEMA_PIN = "2026.9"  # PyPI release >= 2 weeks old; kernel needs >= 2024.4 (#141)
-SLOT_BYTES = 0xD00000  # dev.py SLOTS["linux"]: 13 MiB
+SLOT_BYTES = 0xC00000  # dev.py SLOTS["linux"]: 12 MiB (awto-cfg after it, #199)
 LOADADDR = "0x00018000"  # stock U-Boot writes ATAGs at 0x8000 after copying the image (docs/uboot.md)
 NICE = ["nice", "-n", "19", "ionice", "-c3"]
 

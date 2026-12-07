@@ -1,0 +1,36 @@
+From 8e40e7493cfa1c2765b9e626ca656752017ff205 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 07:50:31 +1100
+Subject: [PATCH 36/36] ARM: dts: broadcom: us-48-500w: Add a writable awto-cfg
+ partition
+
+Split the last 1 MiB off the kernel0 backup slot as a writable
+partition for persistent configuration (jffs2 at /config).
+
+Signed-off-by: TODO
+---
+ .../boot/dts/broadcom/bcm53344-ubnt-unifi-us-48-500w.dts  | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/boot/dts/broadcom/bcm53344-ubnt-unifi-us-48-500w.dts b/arch/arm/boot/dts/broadcom/bcm53344-ubnt-unifi-us-48-500w.dts
+index f44e18ec7..071e50190 100644
+--- a/arch/arm/boot/dts/broadcom/bcm53344-ubnt-unifi-us-48-500w.dts
++++ b/arch/arm/boot/dts/broadcom/bcm53344-ubnt-unifi-us-48-500w.dts
+@@ -992,10 +992,16 @@ partition@d0000 {
+ 
+ 			partition@e0000 {
+ 				label = "kernel0";
+-				reg = <0xe0000 0xf00000>;
++				reg = <0xe0000 0xe00000>;
+ 				read-only;
+ 			};
+ 
++			/* Last 1 MiB of the backup slot: writable jffs2 for persistent config */
++			partition@ee0000 {
++				label = "awto-cfg";
++				reg = <0xee0000 0x100000>;
++			};
++
+ 			partition@fe0000 {
+ 				label = "kernel1";
+ 				reg = <0xfe0000 0xf10000>;

@@ -12,7 +12,7 @@ from pathlib import Path
 
 LOG = Path(__file__).resolve().parent.parent / "tmp/logs/flash_regions.log"
 PARTS = [("u-boot", 0x0, 0xC0000), ("u-boot-env", 0xC0000, 0x10000), ("shmoo", 0xD0000, 0x10000),
-         ("kernel0", 0xE0000, 0xF00000), ("kernel1", 0xFE0000, 0xF10000), ("cfg", 0x1EF0000, 0x100000),
+         ("kernel0", 0xE0000, 0xE00000), ("awto-cfg", 0xEE0000, 0x100000), ("kernel1", 0xFE0000, 0xF10000), ("cfg", 0x1EF0000, 0x100000),
          ("EEPROM", 0x1FF0000, 0x10000)]
 
 

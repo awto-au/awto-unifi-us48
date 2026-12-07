@@ -10,7 +10,8 @@ Decision: Dan, 2026-11-15. Replaces the kernel1-head plan. Stock stays intact in
 | `0x00c0000` | 64 KiB | `u-boot-env` | **the only write**: `bootcmd`, `bootdelay` changed |
 | `0x00d0000` | 64 KiB | `shmoo` | untouched |
 | `0x00e0000` | 1 MiB | `kernel0` head | awto-uboot uImage (822 KiB, load = entry `0x04000000`) |
-| `0x01e0000` | 14 MiB | rest of `kernel0` | test kernels, scratch dumps |
+| `0x01e0000` | 13 MiB | rest of `kernel0` | linux slot at `0x2e0000` (12 MiB) |
+| `0x0ee0000` | 1 MiB | `awto-cfg` | `/config` jffs2, writable from Linux (#199) |
 | `0x0fe0000` | 15.06 MiB | `kernel1` | stock 7.5.15, untouched |
 | `0x1ee0000` | 64 KiB | (end of `kernel1`) | bootsel record, untouched |
 | `0x1ef0000` / `0x1ff0000` | 1 MiB / 64 KiB | `cfg` / `EEPROM` | untouched |
