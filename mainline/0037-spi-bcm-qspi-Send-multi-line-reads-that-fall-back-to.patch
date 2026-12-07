@@ -1,0 +1,55 @@
+From 9f2fc684700f3e0d48c97216d9fc089cba53b0e9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 07:56:36 +1100
+Subject: [PATCH 37/37] spi: bcm-qspi: Send multi-line reads that fall back to
+ MSPI as fast reads
+
+Unaligned or short reads (len < 4, odd address or buffer) fall back to
+MSPI, which clocks data on one line only. With spi-rx-bus-width = <4>
+spi-nor picks the 1-1-4 read opcode, so the flash answered on four
+lines while MSPI sampled one: every short read returned garbage while
+aligned BSPI reads were correct. jffs2 does many short reads and saw
+corrupt nodes after a remount.
+
+Send such a read as the 1-1-1 fast read with the same address width and
+dummy byte.
+
+Signed-off-by: TODO
+---
+ drivers/spi/spi-bcm-qspi.c | 23 +++++++++++++++++++++--
+ 1 file changed, 21 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/spi/spi-bcm-qspi.c b/drivers/spi/spi-bcm-qspi.c
+index 5031b2142..fb7ce880d 100644
+--- a/drivers/spi/spi-bcm-qspi.c
++++ b/drivers/spi/spi-bcm-qspi.c
+@@ -1225,8 +1225,27 @@ static int bcm_qspi_exec_mem_op(struct spi_mem *mem,
+ 	    len < 4 || op->cmd.opcode == SPINOR_OP_RDSFDP)
+ 		mspi_read = true;
+ 
+-	if (!has_bspi(qspi) || mspi_read)
+-		return bcm_qspi_mspi_exec_mem_op(spi, op);
++	if (!has_bspi(qspi) || mspi_read) {
++		struct spi_mem_op sop = *op;
++
++		/* MSPI shifts data on one line only: send a multi-line read as its 1-1-1 fast-read equivalent */
++		if (op->data.buswidth > 1) {
++			switch (op->cmd.opcode) {
++			case SPINOR_OP_READ_1_1_2:
++			case SPINOR_OP_READ_1_1_4:
++				sop.cmd.opcode = SPINOR_OP_READ_FAST;
++				break;
++			case SPINOR_OP_READ_1_1_2_4B:
++			case SPINOR_OP_READ_1_1_4_4B:
++				sop.cmd.opcode = SPINOR_OP_READ_FAST_4B;
++				break;
++			default:
++				return -EOPNOTSUPP;
++			}
++			sop.data.buswidth = 1;
++		}
++		return bcm_qspi_mspi_exec_mem_op(spi, &sop);
++	}
+ 
+ 	ret = bcm_qspi_bspi_set_mode(qspi, op, 0);
+ 
