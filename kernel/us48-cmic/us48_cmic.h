@@ -83,6 +83,7 @@ struct us48_br {
 	bool aware;			/* VLAN-aware: ASIC VLAN = bridge VID, STG = astg */
 	u8 astg;			/* STG of every VID of a VLAN-aware bridge: VLAN 1's (the private VLANs') */
 	u32 members;			/* logical port bitmap */
+	bool hg;			/* HiGig 28/29 in the bridge VLAN(s) + STG: the bridge spans both units (stage 2) */
 	struct list_head fdbs;		/* static/local FDB entries (struct us48_fdb), all VIDs; rtnl */
 };
 
@@ -215,6 +216,7 @@ struct us48_cmic {
 	struct us48_ledu *leds;		/* LEDUP0 port LEDs (us48_cmic_led.c), NULL = none */
 	u32 v1_vt[4], v1_ev[3];		/* VLAN_TAB/EGR_VLAN[1] before a VLAN-aware bridge took VID 1; rtnl */
 	bool v1_held;
+	u32 rx_foreign;			/* RX copies from HiGig 28/29 (the other unit's floods), dropped: no netdev */
 	u32 vflush;			/* lports with a removed bridge VID: dynamic L2X entries to flush; rtnl */
 	struct work_struct vflush_work;
 };
@@ -324,7 +326,10 @@ void us48_sw_port_reapply(struct us48_port *p);	/* after copper bring-up rewrote
 int us48_sw_parent_id(struct net_device *nd, struct netdev_phys_item_id *ppid);
 int us48_sw_fdb_dump(struct sk_buff *skb, struct netlink_callback *cb, struct net_device *dev,
 		     struct net_device *filter_dev, int *idx);
+/* Stage 2: stacking tables on both units (HiGig links up first); one hwdom, cross-unit bridges in HW. No rtnl held. */
+int us48_sw_stack_up(struct us48_cmic *u0, struct us48_cmic *u1);
 #else
+static inline int us48_sw_stack_up(struct us48_cmic *u0, struct us48_cmic *u1) { return -EOPNOTSUPP; }
 static inline int us48_sw_init(void) { return 0; }
 static inline void us48_sw_exit(void) { }
 static inline void us48_sw_unit_init(struct us48_cmic *u) { }

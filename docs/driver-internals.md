@@ -838,12 +838,12 @@ Tags: C = source/stock trace/live read, I = inferred. SDK = OpenBCM 6.5.16 (`sdk
   - `MODPORT_MAP_*` writes are not in the S-channel trace (SBUS DMA or after the trace ended). I
 - Our cold init before this: XLPORT1 XGXS 0xe0 (TSC1 in reset) on both chips, unit 1 `PORT_TAB/EGR_PORT[28/29]` zero, `EGR_ENABLE` phys 30/32 0 on unit 1, unit 0 stacking regs already = stock (replay). C
 
-### 15.3 Native bring-up (`us48_higig_up`, `us48_tsc_fw.c`; opt-in `echo 1 > /sys/module/us48_cmic_xe/parameters/higig`, 2 = status)
+### 15.3 Native bring-up (`us48_higig_up`, `us48_tsc_fw.c`; at `us48_cmic_xe` probe with `stack=1`, again with `echo 1 > /sys/module/us48_cmic_xe/parameters/higig`, 2 = status)
 1. XLPORT1 power-up in stock trace order, waits SDK `_soc_xgxs_reset_single_tsc` sleep_usec 1100 - 10 % (`soc/common/drv.c`), 9 ms after the PLL step (as the cold-init replay); MAC_CONTROL pulse 9 us (`hurricane2.c` `soc_hurricane2_tsc_reset` 10 us - 10 %); CONFIG 0x400, SOFT_RESET 5, MODE 0x1b, SOFT_RESET 0, ENABLE 5. C
 2. TSC1 (`u->tsc_phy` = 5 under `u->mdio`): mode 2 x 2-lane, stage 0 with div42, microcode, PLL; `0x9003` 0x1b1b, `0x9220` 0x0323; stage 2 per lane 0-3 with the 15.2 field values patched in, `0xc135` before the analog reset release. C
 3. XLMAC per port, stock B1/C1 order: ENABLE lane off, `EGR_PORT_CREDIT_RESET[phys 30/32]` 1, TXFIFO_CTRL 7, credit reset 0, TXFIFO_CTRL 4, ENABLE on (stock unit 0 ords 11919-11922; SDK `xlmac.c` "Reset EP credit before de-assert SOFT_RESET"), CTRL 0x1800, RX_CTRL, TX_CTRL, RX_MAX_SIZE, MODE 0x42, RX_LSS_CTRL 0x70, XLPORT_CONFIG 0xe00, CTRL 0x1803, LSS clear. C
 4. Lane enable per lane (RX_SIGDET 0x9, credits 0 then 0x4021, ANATX 0x0990, ANATX_CONTROL6 0), then per port with dual-lane AER broadcast (4 = lanes 0-1, 5 = lanes 2-3; SDK `tscmod_phyreg.c:509-516`): TX lane reset pulse `0xc113` 0x41c8 -> 0x41cb, `0xc137` 1. C
-- Not written: PFC/MACSEC/timestamp/E2EFC, any PORT_TAB/EGR_PORT/MODPORT_MAP/trunk/VLAN entry.
+- Not written here: PFC/MACSEC/timestamp; the stacking tables (PORT_TAB/EGR_PORT/MODPORT_MAP/trunk/E2EFC) are `us48_sw_stack_up` (switchdev.md "Cross-unit bridges").
 - Per-lane enable (TX lane reset one lane at a time) left the far end unable to deskew one port in most runs (PCS 0x0001 = sync only); per-port broadcast fixed it. C
 - Result (RAM, 2026-11-18, 3 module reloads + bring-ups): both chips PLL 0xee03, CRC a081, `PMD_LIVE` 0x010f x4, `PCS_LIVE` 000b/0009/000b/0009 = stock, `XLMAC_RX_LSS_STATUS` 0 after one clear; a lane may need ~5 s to adapt after bring-up. ge1 and xe49 unchanged; XLMAC RPKT/TPKT unchanged while no table points at the ports. `asic_fwd_test.py survey`: ready on both chips. C
 

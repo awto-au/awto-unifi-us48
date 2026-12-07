@@ -803,5 +803,6 @@ void us48_higig_status(struct us48_cmic *u)
 		dev_info(u->dev, "higig port %d: XLPORT_CONFIG %x XLMAC_CTRL %x LSS %x RPKT %u TPKT %u\n",
 			 28 + l / 2, cfg, ctrl[0], lss[0], rp[0], tp[0]);
 	}
+	dev_info(u->dev, "higig: %u RX copies from 28/29 dropped (the other unit's floods)\n", u->rx_foreign);
 }
 EXPORT_SYMBOL_GPL(us48_higig_status);

@@ -2,7 +2,8 @@
 /*
  * us48_cmic switchdev L2 offload (docs/switchdev.md, #57): VLAN-unaware bridge = one slot ASIC VLAN + STG per unit;
  * VLAN-aware bridge (one per unit) = ASIC VLAN per bridge VID. HW learns and ages (L2_MOD_FIFO reports it to the bridge);
- * static/local FDB -> L2X; STP -> STG_TAB/EGR_VLAN_STG. One hwdom per unit (HiGig offload = stage 2). All state: rtnl.
+ * static/local FDB -> L2X; STP -> STG_TAB/EGR_VLAN_STG. Stacked (stage 2): one hwdom for both units, a bridge spanning
+ * both has HiGig 28/29 in its VLAN on both, cross-unit frames stay in the ASICs. All state: rtnl.
  */
 #include <linux/delay.h>
 #include <linux/etherdevice.h>
@@ -134,6 +135,28 @@ struct us48_l2rec {
 
 static struct workqueue_struct *sw_wq;
 static struct notifier_block sw_atomic_nb, sw_blocking_nb;
+static struct us48_cmic *sw_units[2];	/* by modid while probed; rtnl */
+static bool sw_stacked;			/* stacking tables written on both units (us48_sw_stack_up); rtnl */
+
+/* Stage 2 stacking (regdb hr2_mems.tsv / hr2_regs.tsv; stock values: docs/driver-internals.md 15.2) */
+#define HG_P0			28	/* HiGig logical ports (both units), XLPORT1 lanes 0/2 = phys 30/32 */
+#define HG_P1			29
+#define HG_PHYS(lp)		((lp) == HG_P0 ? 30 : 32)
+#define HG_BASE			26	/* HiGig port bitmaps (MODPORT_MAP, HG_TRUNK_BITMAP): bit = lport - 26 */
+#define HG_TRUNK		1	/* PORT_TAB.HIGIG_TRUNK_ID of 28/29 (unit 0 cold init = stock) */
+#define PT_MY_MODID		FLD(40, 7)
+#define EGR_PORT(lp)		(0x04000900 | (lp))	/* EPIPE register: PORT_TYPE 0:2, HIGIG2 2, MY_MODID 9:7 */
+#define EP_MY_MODID		FLD(9, 7)
+#define MODPORT_MAP_SW(m)	(0x44180000 + (m))	/* IPIPE, 1 w: HIGIG_PORT_BITMAP 0:4, EVEN_PARITY 7 */
+#define MODPORT_MAP_IM(m)	(0x441c0000 + (m))	/* same, ingress-mirror copy */
+#define MODPORT_MAP_EM(m)	(0x44200000 + (m))	/* same, egress-mirror copy */
+#define MP_PARITY		7
+#define HG_TRUNK_BITMAP(t)	(0x46006900 + ((t) << 8))	/* IPIPE: HIGIG_TRUNK_BITMAP 0:4 */
+#define HG_TRUNK_GROUP(t)	(0x46006b00 + ((t) << 8))	/* RTAG 0:3, PORT0..3 3:5 8:5 13:5 18:5 */
+#define HG_RTAG			3	/* stock trunk hash selector */
+#define BLK_MMU			12
+#define E2EFC_TX_RMODID		0x02032200	/* MMU: RMOD_ID0 0:7, V0 7 = the remote module */
+#define E2EFC_RX_RMODID		0x02032300
 
 static u64 ent_get(const u32 *e, struct fld f)
 {
@@ -368,11 +391,19 @@ static int avlan_get(struct us48_cmic *u, struct us48_br *b, u16 vid)
 	ent_put(e, VT_STG, b->astg);
 	ent_put(e, VT_FID_ID, vid);
 	parity(e, 4, VT_PARITY);
+	if (b->hg) {			/* bridge spans both units: HiGig tagged member (stage 2) */
+		ent_put(e, FLD(HG_P0, 1), 1);
+		ent_put(e, FLD(HG_P1, 1), 1);
+		ent_put(g, FLD(30 + HG_P0, 1), 1);
+		ent_put(g, FLD(30 + HG_P1, 1), 1);
+		parity(g, 3, EV_PARITY);
+		parity(e, 4, VT_PARITY);
+	}
 	ret = mwr(u, BLK_EPIPE, EGR_VLAN(vid), g, 3) ?: mwr(u, BLK_IPIPE, VLAN_TAB(vid), e, 4);
 	if (!ret && vid == 1)
 		u->v1_held = true;
 	dev_info(u->dev, "switchdev: %s VID %u -> ASIC VLAN %u STG %u (FID %u)%s%s\n", netdev_name(b->dev), vid, vid, b->astg,
-		 vid, vid == 1 ? ", VLAN 1 taken (HiGig 28/29 out until restored)" : "", ret ? ": WRITE FAILED" : "");
+		 vid, vid == 1 && !b->hg ? ", VLAN 1 taken (HiGig 28/29 out until restored)" : "", ret ? ": WRITE FAILED" : "");
 	return ret;
 }
 
@@ -517,10 +548,15 @@ static int flush_one(struct us48_cmic *u, int idx, u32 *e, void *arg)
 	return 0;
 }
 
+static void peer_flush(struct us48_port *p, struct us48_br *b, bool all);
+
 static void port_flush(struct us48_port *p, struct us48_br *b, bool all)
 {
 	struct flush_arg f = { .p = p, .b = b, .all = all };
 	int ret = l2x_walk(p->u, flush_one, &f);
+
+	if (b->hg)
+		peer_flush(p, b, all);
 
 	if (b->aware)
 		netdev_info(p->ndev, "switchdev: L2 flush (%s) in the bridge VIDs: %d deleted%s\n", all ? "all" : "dynamic",
@@ -1084,6 +1120,223 @@ static void l2_drop(struct us48_cmic *u, u16 vid, const u8 *mac)
 			memset(&u->l2shadow[i], 0, sizeof(u->l2shadow[i]));
 }
 
+/* ---- Stage 2: HiGig stacking (docs/switchdev.md "Cross-unit bridges") ---- */
+
+static struct us48_cmic *sw_peer(struct us48_cmic *u)
+{
+	return sw_stacked ? sw_units[!u->modid] : NULL;
+}
+
+/* The same bridge on the other unit (same slot by br_slot), stacked only. */
+static struct us48_br *br_peer(struct us48_cmic *u, struct us48_br *b, struct us48_cmic **o)
+{
+	*o = sw_peer(u);
+	return *o ? br_find(*o, b->dev) : NULL;
+}
+
+/* HiGig 28/29 in/out of a valid ASIC VLAN: VLAN_TAB + EGR_VLAN PORT_BITMAP, tagged (UT 0: the HiGig2 header carries it). */
+static int hg_vlan(struct us48_cmic *u, u16 vid, bool on)
+{
+	u32 e[4], g[3];
+	int i, ret = mrd(u, BLK_IPIPE, VLAN_TAB(vid), e, 4) ?: mrd(u, BLK_EPIPE, EGR_VLAN(vid), g, 3);
+
+	if (ret || !ent_get(e, VT_VALID))
+		return ret;
+	for (i = HG_P0; i <= HG_P1; i++) {
+		ent_put(e, FLD(i, 1), on);
+		ent_put(g, FLD(i, 1), 0);
+		ent_put(g, FLD(30 + i, 1), on);
+	}
+	parity(e, 4, VT_PARITY);
+	parity(g, 3, EV_PARITY);
+	if (on)
+		return mwr(u, BLK_EPIPE, EGR_VLAN(vid), g, 3) ?: mwr(u, BLK_IPIPE, VLAN_TAB(vid), e, 4);
+	return mwr(u, BLK_IPIPE, VLAN_TAB(vid), e, 4) ?: mwr(u, BLK_EPIPE, EGR_VLAN(vid), g, 3);
+}
+
+/* One unit's side: HiGig in every ASIC VLAN of b + forwarding in its STG (the shared VLAN-aware STG is never cleared). */
+static void hg_apply(struct us48_cmic *u, struct us48_br *b, bool on)
+{
+	int ret = 0, n = 0;
+	u16 vid;
+
+	if (b->hg == on)
+		return;
+	b->hg = on;
+	if (!b->aware) {
+		ret = hg_vlan(u, b->vid, on) ?: stg_port_set(u, b->stg, HG_P0, on ? 3 : 0) ?:
+		      stg_port_set(u, b->stg, HG_P1, on ? 3 : 0);
+		n = 1;
+	} else {
+		for (vid = 1; vid < VID_RSVD_MIN && !ret; vid++)
+			if (vid_users(u, vid, NULL)) {
+				ret = hg_vlan(u, vid, on);
+				n++;
+			}
+		if (on && !ret)
+			ret = stg_port_set(u, b->astg, HG_P0, 3) ?: stg_port_set(u, b->astg, HG_P1, 3);
+	}
+	if (ret)
+		dev_err(u->dev, "switchdev: %s: HiGig %s %d VLAN(s) FAILED (%d): cross-unit frames lost\n", netdev_name(b->dev),
+			on ? "into" : "out of", n, ret);
+	else
+		dev_info(u->dev, "switchdev: %s: HiGig 28/29 %s %d VLAN(s)%s\n", netdev_name(b->dev), on ? "in" : "out of", n,
+			 on ? ": cross-unit frames in HW" : "");
+}
+
+/* Both units' sides follow "b has members on both units" (after a join/leave on u). */
+static void hg_sync(struct us48_cmic *u, struct us48_br *b)
+{
+	struct us48_cmic *o;
+	struct us48_br *pb = br_peer(u, b, &o);
+	bool want = pb && b->members && pb->members;
+
+	hg_apply(u, b, want);
+	if (pb)
+		hg_apply(o, pb, want);
+}
+
+struct pflush_arg {
+	struct us48_br *b;		/* the bridge on the walked (peer) unit */
+	u8 modid, lport;
+	bool all;
+	int n;
+};
+
+/* Peer unit entries learned across the stack for the port: {modid, lport} in a VLAN of the bridge. */
+static int pflush_one(struct us48_cmic *u, int idx, u32 *e, void *arg)
+{
+	struct pflush_arg *f = arg;
+	u16 v = ent_get(e, L2_VLAN_ID);
+
+	if ((f->b->aware ? v >= VID_RSVD_MIN : v != f->b->vid) || ent_get(e, L2_T) || ent_get(e, L2_CPU) ||
+	    ent_get(e, L2_MODULE_ID) != f->modid || ent_get(e, L2_PORT_NUM) != f->lport || (!f->all && ent_get(e, L2_STATIC)))
+		return 0;
+	if (!us48_sbus(u, BCM_SCHAN_TABLE_DELETE, BLK_IPIPE, L2X, e, 4))
+		f->n++;
+	return 0;
+}
+
+static void peer_flush(struct us48_port *p, struct us48_br *b, bool all)
+{
+	struct us48_cmic *o;
+	struct us48_br *pb = br_peer(p->u, b, &o);
+	struct pflush_arg f = { .b = pb, .modid = p->u->l2_modid, .lport = p->cfg->lport, .all = all };
+	int ret;
+
+	if (!pb)
+		return;
+	ret = l2x_walk(o, pflush_one, &f);
+	netdev_info(p->ndev, "switchdev: L2 flush on unit %u (learned over HiGig): %d deleted%s\n", o->modid, f.n,
+		    ret ? ", walk FAILED" : "");
+}
+
+/* Bridge slot: the one the other unit uses for br (same slot VLAN/STG on both), else one free on both units. */
+static struct us48_br *br_slot(struct us48_cmic *u, struct net_device *br)
+{
+	struct us48_cmic *o = sw_units[!u->modid];
+	int i;
+
+	for (i = 0; sw_stacked && o && i < US48_BR_MAX; i++)
+		if (o->br[i].dev == br) {
+			if (!u->br[i].dev)
+				return &u->br[i];
+			dev_err(u->dev, "switchdev: %s: slot %d busy here, used by unit %u\n", netdev_name(br), i, o->modid);
+			return NULL;
+		}
+	for (i = 0; i < US48_BR_MAX; i++)
+		if (!u->br[i].dev && (!o || !o->br[i].dev))
+			return &u->br[i];
+	return NULL;
+}
+
+static int reg_rmw(struct us48_cmic *u, u32 blk, u32 a, struct fld f, u32 v)
+{
+	u32 r;
+	int ret = bcm_cmic_reg_read(&u->cu, blk, a, &r, 1, NULL);
+
+	if (ret)
+		return ret;
+	ent_put(&r, f, v);
+	return bcm_cmic_reg_write(&u->cu, blk, a, &r, 1);
+}
+
+static int reg_set(struct us48_cmic *u, u32 blk, u32 a, u32 v)
+{
+	return bcm_cmic_reg_write(&u->cu, blk, a, &v, 1);
+}
+
+/*
+ * Stacking tables of one unit (peer = the other unit's module id). Unit 0 holds most from its cold init (stock replay);
+ * written on both so neither depends on it. HiGig port entries of unit 1 = unit 0's with its own MY_MODID.
+ */
+static int stack_unit(struct us48_cmic *u, struct us48_cmic *u0, u8 peer)
+{
+	u32 e[8], mp = BIT(HG_P1 - HG_BASE), hb = BIT(HG_P0 - HG_BASE) | BIT(HG_P1 - HG_BASE), one = 1, link[2];
+	u32 grp = HG_RTAG | HG_P0 << 3 | HG_P1 << 8 | HG_P0 << 13 | HG_P1 << 18;
+	int lp, ret = 0;
+
+	/* MY_MODID = u->modid on every port (stock unit 1: EGR_PORT[0..29] MY_MODID 1) */
+	for (lp = 0; lp < HG_P0 && !ret; lp++) {
+		ret = mrd(u, BLK_IPIPE, PORT_TAB(lp), e, 8);
+		if (ret)
+			break;
+		ent_put(e, PT_MY_MODID, u->modid);
+		ret = mwr(u, BLK_IPIPE, PORT_TAB(lp), e, 8) ?: reg_rmw(u, BLK_EPIPE, EGR_PORT(lp), EP_MY_MODID, u->modid);
+	}
+	for (lp = HG_P0; lp <= HG_P1 && !ret; lp++) {
+		u32 ep;
+
+		ret = mrd(u0, BLK_IPIPE, PORT_TAB(lp), e, 8) ?:
+		      bcm_cmic_reg_read(&u0->cu, BLK_EPIPE, EGR_PORT(lp), &ep, 1, NULL);
+		if (ret)
+			break;
+		if (ent_get(e, FLD(36, 2)) != 1 || !ent_get(e, FLD(55, 1)) || ent_get(e, FLD(52, 1)) != HG_TRUNK) {
+			dev_err(u->dev, "stack: unit 0 PORT_TAB[%d] not HiGig2 trunk %d: %*ph\n", lp, HG_TRUNK, 32, e);
+			return -EINVAL;
+		}
+		ent_put(e, PT_MY_MODID, u->modid);
+		ent_put(&ep, EP_MY_MODID, u->modid);
+		ret = mwr(u, BLK_IPIPE, PORT_TAB(lp), e, 8) ?: bcm_cmic_reg_write(&u->cu, BLK_EPIPE, EGR_PORT(lp), &ep, 1) ?:
+		      mwr(u, BLK_EPIPE, EGR_ENABLE(HG_PHYS(lp)), &one, 1);
+	}
+	if (ret)
+		return ret;
+	ent_put(&mp, FLD(MP_PARITY, 1), hweight32(mp) & 1);
+	ret = reg_set(u, BLK_IPIPE, HG_TRUNK_BITMAP(HG_TRUNK), hb) ?: reg_set(u, BLK_IPIPE, HG_TRUNK_GROUP(HG_TRUNK), grp) ?:
+	      reg_set(u, BLK_MMU, E2EFC_TX_RMODID, BIT(7) | peer) ?: reg_set(u, BLK_MMU, E2EFC_RX_RMODID, BIT(7) | peer) ?:
+	      mwr(u, BLK_IPIPE, MODPORT_MAP_SW(peer), &mp, 1) ?: mwr(u, BLK_IPIPE, MODPORT_MAP_IM(peer), &mp, 1) ?:
+	      mwr(u, BLK_IPIPE, MODPORT_MAP_EM(peer), &mp, 1) ?:
+	      bcm_cmic_reg_read(&u->cu, BLK_IPIPE, EPC_LINK_BMAP_64, link, 2, NULL);
+	if (ret)
+		return ret;
+	link[0] |= BIT(HG_P0) | BIT(HG_P1);
+	return bcm_cmic_reg_write(&u->cu, BLK_IPIPE, EPC_LINK_BMAP_64, link, 2);
+}
+
+int us48_sw_stack_up(struct us48_cmic *u0, struct us48_cmic *u1)
+{
+	int i, ret = 0;
+
+	rtnl_lock();
+	for (i = 0; i < u1->nports; i++)
+		if (u1->port[i] && u1->port[i]->br)
+			ret = -EBUSY;	/* joined before the stack: its hwdom would change under the bridge */
+	if (!ret && (sw_units[0] != u0 || sw_units[1] != u1))
+		ret = -ENODEV;
+	ret = ret ?: stack_unit(u0, u0, u1->modid) ?: stack_unit(u1, u0, u0->modid);
+	if (!ret)
+		sw_stacked = true;
+	rtnl_unlock();
+	if (ret)
+		dev_err(u1->dev, "stack: FAILED (%d): one hwdom per unit, cross-unit bridges via the CPU\n", ret);
+	else
+		dev_info(u1->dev, "stack: units 0/1 = modules %u/%u over HiGig trunk %d {28, 29}: one bridge hwdom\n", u0->modid,
+			 u1->modid, HG_TRUNK);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(us48_sw_stack_up);
+
 static void br_release(struct us48_cmic *u, struct us48_br *b)
 {
 	struct us48_fdb *f, *t;
@@ -1101,6 +1354,7 @@ static void br_release(struct us48_cmic *u, struct us48_br *b)
 	b->dev = NULL;
 	b->members = 0;
 	b->aware = false;
+	b->hg = false;
 	if (!br_any(u)) {
 		l2u_bpdu_put(u);
 		l2mod_stop(u);
@@ -1126,9 +1380,10 @@ static struct us48_br *br_get(struct us48_cmic *u, struct net_device *br)
 
 	if (b)
 		return b;
-	b = br_find(u, NULL);
+	b = br_slot(u, br);
 	if (!b) {
-		dev_warn(u->dev, "switchdev: %s: all %d bridge slots in use: CPU-path bridge\n", netdev_name(br), US48_BR_MAX);
+		dev_warn(u->dev, "switchdev: %s: no bridge slot free on both units (%d): CPU-path bridge\n", netdev_name(br),
+			 US48_BR_MAX);
 		return NULL;
 	}
 	if (l2u_bpdu_get(u)) {
@@ -1159,8 +1414,8 @@ static void cross_unit_note(struct us48_port *p, struct net_device *br)
 		struct us48_port *q = us48_is_port(lower) ? netdev_priv(lower) : NULL;
 
 		if (q && q->u != p->u) {
-			netdev_info(p->ndev, "switchdev: %s also holds %s (unit %u): cross-unit frames via the CPU (stage 2: HiGig)\n",
-				    netdev_name(br), netdev_name(lower), q->u->modid);
+			netdev_info(p->ndev, "switchdev: %s also holds %s (unit %u): cross-unit frames %s\n", netdev_name(br),
+				    netdev_name(lower), q->u->modid, sw_stacked ? "over HiGig in HW" : "via the CPU (not stacked)");
 			return;
 		}
 	}
@@ -1249,6 +1504,7 @@ static int br_mode_set(struct us48_cmic *u, struct us48_br *b, bool aware)
 {
 	int i, ret = 0;
 
+	hg_apply(u, b, false);
 	l2_unreport(u, b);
 	fdbs_hw(u, b, false);
 	for (i = 0; i < u->nports; i++)
@@ -1267,6 +1523,7 @@ static int br_mode_set(struct us48_cmic *u, struct us48_br *b, bool aware)
 		WRITE_ONCE(q->rx_vid, rx_vid_br(q));
 	}
 	fdbs_hw(u, b, true);
+	hg_sync(u, b);
 	dev_info(u->dev, "switchdev: %s: vlan_filtering %d -> %s%s\n", netdev_name(b->dev), aware,
 		 aware ? "ASIC VLAN per bridge VID" : "slot VLAN", ret ? ": FAILED" : "");
 	return ret;
@@ -1384,6 +1641,7 @@ static int sw_join(struct us48_port *p, struct net_device *br, struct netlink_ex
 	else
 		netdev_info(p->ndev, "switchdev: offloaded to %s: ASIC VLAN %u STG %u, learning %s\n", netdev_name(br), b->vid,
 			    b->stg, p->learning ? "on" : "off");
+	hg_sync(u, b);
 	cross_unit_note(p, br);
 	return 0;
 err_hw:
@@ -1420,6 +1678,7 @@ static void sw_leave(struct us48_port *p)
 	kfree(p->pv);
 	p->pv = NULL;
 	netdev_info(p->ndev, "switchdev: left %s: back in private VLAN %u\n", netdev_name(b->dev), p->vid);
+	hg_sync(p->u, b);
 	if (!b->members)
 		br_release(p->u, b);
 }
@@ -1808,14 +2067,14 @@ static struct notifier_block sw_netdev_nb = { .notifier_call = sw_netdev_event }
 static struct notifier_block sw_atomic_nb = { .notifier_call = sw_atomic_event };
 static struct notifier_block sw_blocking_nb = { .notifier_call = sw_blocking_event };
 
-/* One switch id per unit: each unit is its own bridge hardware domain (offload_fwd_mark scope). */
+/* Switch id = bridge hwdom (offload_fwd_mark scope): one per unit, one for both once stacked (HW forwards between them). */
 int us48_sw_parent_id(struct net_device *nd, struct netdev_phys_item_id *ppid)
 {
 	struct us48_port *p = netdev_priv(nd);
 
 	ppid->id_len = 2;
 	ppid->id[0] = 0x48;
-	ppid->id[1] = p->u->modid;
+	ppid->id[1] = READ_ONCE(sw_stacked) ? 0 : p->u->modid;
 	return 0;
 }
 
@@ -1890,12 +2149,19 @@ void us48_sw_unit_init(struct us48_cmic *u)
 	}
 	INIT_DELAYED_WORK(&u->l2mod, l2mod_fn);
 	INIT_WORK(&u->vflush_work, vflush_fn);
+	rtnl_lock();
+	sw_units[u->modid] = u;
+	rtnl_unlock();
 }
 
 void us48_sw_unit_exit(struct us48_cmic *u)
 {
 	rtnl_lock();
 	l2mod_stop(u);			/* normally done: the last bridge left with the netdevs */
+	if (sw_stacked)
+		dev_info(u->dev, "stack: off (unit %u gone), %u HiGig RX copies dropped\n", u->modid, u->rx_foreign);
+	sw_stacked = false;
+	sw_units[u->modid] = NULL;
 	rtnl_unlock();
 	cancel_delayed_work_sync(&u->l2mod);
 	cancel_work_sync(&u->vflush_work);

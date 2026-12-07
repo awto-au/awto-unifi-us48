@@ -3,7 +3,7 @@
 Linux bridge -> ASIC mapping for both BCM5334x units; base for the L3/NAT offload ([route-nat-fw.md](route-nat-fw.md)). Issue [#57](https://github.com/awto-au/awto-unifi-us48/issues/57). Code: `kernel/us48-cmic/us48_cmic_sw.c`. Board test: `scripts/switchdev_test.py`.
 
 - Decision (switch-model.md stage 4): switchdev in the CMIC driver, not DSA. The CPU port is a DMA ring per unit, not an Ethernet MAC a DSA conduit needs; both units already have their own netdevs.
-- Stage 1: VLAN-unaware bridges, one unit per hardware domain. Stage 1.5: HW-learned/aged entries reported to the bridge (L2 change FIFO, below). Stage 1.6 (branch `wip/vlan-aware-57`, build only): VLAN-aware bridges ([below](#vlan-aware-bridges-stage-16)). Stage 2: HiGig cross-unit offload, MDB.
+- Stage 1: VLAN-unaware bridges, one unit per hardware domain. Stage 1.5: HW-learned/aged entries reported to the bridge (L2 change FIFO, below). Stage 1.6 (branch `wip/vlan-aware-57`, build only): VLAN-aware bridges ([below](#vlan-aware-bridges-stage-16)). Stage 2: HiGig cross-unit offload (below); MDB open.
 - Board-tested 2026-11-18 on unit 0 (`switchdev_test.py` all + mgmt, results in #57); unit 1: L2X walk timing (#57) and the `burst` step (#134). VLAN-aware: not board-tested.
 
 ## Model
@@ -20,7 +20,7 @@ Linux bridge -> ASIC mapping for both BCM5334x units; base for the L3/NAT offloa
 | dynamic FDB | HW learning (CML 8) + HW ageing; the bridge's software-learned entries are not pushed. HW entries -> bridge as `extern_learn offload` from L2_MOD_FIFO | #57 learn run; L2 change FIFO below |
 | ageing_time | `L2_AGE_TIMER` (global per unit, last writer wins) | SDK `soc/esw/firebolt.c` |
 | RX from an offloaded port | `skb->offload_fwd_mark = 1` | net/bridge `br_switchdev.c` hwdom check |
-| switch id | `ndo_get_port_parent_id` = {0x48, modid}: one hwdom per unit | |
+| switch id | `ndo_get_port_parent_id` = {0x48, 0} on both units when stacked (one hwdom), else {0x48, modid} | Cross-unit bridges below |
 
 - Module params (`/sys/module/us48_cmic/parameters/`): `switchdev` (Y default; N = CPU-path bridges, applies to joins after the change), `mgmt_bridge` (N default: ge1 join refused with EPERM + extack + log).
 - No bridge: no table write, no change in RX/TX. `ndo_fdb_dump` falls back to `ndo_dflt_fdb_dump`; `phys_switch_id` becomes readable.
@@ -104,14 +104,29 @@ Linux bridge -> ASIC mapping for both BCM5334x units; base for the L3/NAT offloa
 - CPU-sent BPDUs leave by the SOBMH module header (`us48_xmit`): egress STG does not drop them, C (`bpdu` step: GTPKT counts the netdev TX of a listening port).
 - Not mapped: MST (`SWITCHDEV_ATTR_ID_PORT_MST_STATE`), MRP.
 
-## Cross-unit bridges
+## Cross-unit bridges (stage 2, HiGig)
 
-- Now: allowed, logged ("cross-unit frames go through the CPU"). Each unit offloads its own members (own VLAN slot, own hwdom); frames between units cross the CPU (unit A ASIC floods to the CPU, the bridge forwards to unit B's ports). Unknown unicast keeps flooding on the source unit (unit B's MACs are never learned there).
-- Stage 2 (HiGig, stock values from driver-internals 15.2/15.4):
-  - Same bridge slot (VLAN, STG) on both units; HiGig trunk ports 28 + 29 tagged members of the VLAN on both units, STG forwarding.
-  - Driver-owned stacking: unit 1 `PORT_TAB/EGR_PORT[28/29]` + `MY_MODID` 1 on front ports, `MODPORT_MAP_SW/IM/EM`, `HG_TRUNK_BITMAP/GROUP`, `E2EFC_*_RMODID`, `EPC_LINK_BMAP` 28/29 (the `asic_fwd_test.py setup` list).
-  - One parent id for both units -> one hwdom; L2X entries learned across the stack (mod 1 port N on unit 0).
-  - Host entries: CPU of the unit that owns the bridge MAC; the other unit reaches it through MODPORT_MAP.
+- Stacking: `us48_cmic_xe` probe, `stack=1` (default; 0 = CPU path): `us48_higig_up` on both units (driver-internals 15.3), then `us48_sw_stack_up` writes the stacking tables, then one hwdom (switch id {0x48, 0}) for every port of both units. Failure is logged and leaves one hwdom per unit (cross-unit frames via the CPU). Refused if a unit 1 port is already bridged: its hwdom would change under the bridge.
+- Stacking tables (regdb fields; stock values driver-internals 15.2), written on both units:
+
+  | Entry | Value | Meaning |
+  |---|---|---|
+  | `PORT_TAB/EGR_PORT[0..27].MY_MODID` | unit's modid (unit 1: 1; stock EGR_PORT[0..29] = 1) | source module of the unit's ports; L2X MODULE_ID of what it learns |
+  | `PORT_TAB/EGR_PORT[28/29]` | unit 0's words (cold init = stock), MY_MODID = unit | PORT_TYPE 1 (HiGig), HIGIG2, HIGIG_TRUNK, trunk id 1, CML 8 (learns across the stack) |
+  | `EGR_ENABLE[phys 30/32]` | 1 | HiGig egress on |
+  | `HG_TRUNK_BITMAP[1]` / `HG_TRUNK_GROUP[1]` | 0xc / RTAG 3, ports {28, 29, 28, 29} | HiGig trunk 1 = 28 + 29 (bit = lport - 26) |
+  | `MODPORT_MAP_SW/IM/EM[peer]` | HIGIG_PORT_BITMAP bit 29 + parity (0x88) | known unicast to the other module -> HiGig (trunk picks the member) |
+  | `E2EFC_TX/RX_RMODID` | V0 + peer modid | end-to-end flow control peer |
+  | `EPC_LINK_BMAP_64` | 28, 29 set | HiGig ports may forward |
+
+- Per bridge: same slot on both units (`br_slot`: the slot the other unit uses for this bridge, else one free on both). Bridge with members on both units (`hg_sync` after every join/leave/mode change): HiGig 28/29 tagged members of its VLAN(s) on both units, STG forwarding (`hg_apply`); last member on one unit gone -> out again on both.
+  - VLAN-unaware: the slot VLAN + slot STG. VLAN-aware: every ASIC VID of the bridge on the unit (new VIDs created with HiGig in), shared STG set forwarding for 28/29 (never cleared: VLAN 1's STG had them from the cold init).
+- Learning: each unit learns the other's MACs over HiGig as {peer modid, port}; the L2 change FIFO reports only own-module entries, so each MAC reaches the bridge once (from the unit that owns the port). Station moves between units: CML 8 on 28/29.
+- Flush (STP leave, learning off, port leave): the port's entries on its own unit, then on the other unit the entries {modid, lport} in the bridge VLAN (`peer_flush`, one more L2X walk).
+- CPU: floods reach both CPUs (each unit's VLAN has the CPU). The copy that came in over HiGig has DCB src = 28/29 (HiGig2 SRC_MOD/SRC_PORT in module-header word 3), no netdev: dropped in `rx_one`, counted (`higig=2` status line). The bridge sees each frame once, from the unit that received it; `offload_fwd_mark` keeps it from forwarding to any us48 port.
+- Host entries (bridge MAC -> CPU): on each unit, its own CPU.
+- Gaps (I): a user static FDB entry on a port is in its own unit's L2X only (the other unit floods to it until it learns the MAC); unit 1 `EGR_PORT.EN_EFILTER` is 0 after our cold init (unit 0: 1), so a stale cross-unit entry can egress a unit 1 port outside the VLAN until it ages.
+- Board numbers: #57.
 
 ## VID plan (decision 2026-11-19, #57)
 
@@ -129,7 +144,7 @@ Linux bridge -> ASIC mapping for both BCM5334x units; base for the L3/NAT offloa
   - Rejected VLAN_XLATE / EGR_VLAN_XLATE (2048 entries each, keyed per port + VID): 4094 VIDs x 48 ports does not fit, and every tagged port would need a pair.
   - Rejected VFP: TCAM for a function VLAN_TAB already does.
   - Private VLANs are unit-local and never tagged on a wire: any free VID works; the top block costs 63 of 4094 user VIDs. Stock caps 255 VLANs (#32).
-- VID 1 (the bridge default PVID) exists from the cold init (VLAN_TAB {28, 29}, FID 0, STG 1; EGR_VLAN UT all front ports). First VLAN-aware member: both entries saved, bitmaps -> {CPU} + members, FID 1; last member: saved entries written back. HiGig 28/29 are out of VLAN 1 meanwhile (HiGig is opt-in, not offloaded yet).
+- VID 1 (the bridge default PVID) exists from the cold init (VLAN_TAB {28, 29}, FID 0, STG 1; EGR_VLAN UT all front ports). First VLAN-aware member: both entries saved, bitmaps -> {CPU} + members, FID 1; last member: saved entries written back. HiGig 28/29 are out of VLAN 1 meanwhile unless the bridge spans both units (stacked: `hg_apply` puts them back).
 - One VLAN-aware bridge per unit: its VIDs are the unit's ASIC VLANs. VLAN-unaware bridges coexist (slots).
 
 ## VLAN-aware bridges (stage 1.6)

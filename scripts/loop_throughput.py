@@ -47,10 +47,12 @@ def main():
     cmd = (f"grep us48-cmic-dma /proc/interrupts | tr -s ' ' | cut -d' ' -f3 | tr '\\n' ' '; "
            f"({ns} sh -c 'nc -l -p 5002 > /dev/null' &) ; sleep 1; "
            f"read up _ < /proc/uptime; echo T0 $up; dd if=/dev/zero bs=1M count={a.mb} 2>&1 | nc 10.99.1.2 5002 2>&1; read up _ < /proc/uptime; echo T1 $up; grep us48-cmic-dma /proc/interrupts | tr -s ' ' | cut -d' ' -f3 | tr '\\n' ' '")
+    out = ""
     try:
         out = sh(cmd, timeout=90)
-    finally:
-        tt = {w: float(out.split(w)[1].split()[0]) for w in ("T0", "T1") if w in out}
+    except subprocess.TimeoutExpired:
+        out = "FAIL: transfer timed out (90 s)"
+    tt = {w: float(out.split(w)[1].split()[0]) for w in ("T0", "T1") if w in out}
     secs = tt["T1"] - tt["T0"] if len(tt) == 2 else 0
     teardown = sh(f"pkill nc; {ns} sh -c 'ip link set {a.rx} netns 1'; ip addr flush dev {a.tx}; ip link set {a.rx} up; "
                   f"kill $(cat {st}/A.pid); rm -f {st}/A.pid {st}/hold; echo restored")

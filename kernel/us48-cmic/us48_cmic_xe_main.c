@@ -12,6 +12,9 @@
 #include "us48_pci.h"
 
 static struct us48_cmic *dump_u;
+static bool stack = true;
+module_param(stack, bool, 0444);
+MODULE_PARM_DESC(stack, "1 (default) = HiGig links up at probe + stacking: bridges spanning both units forward in HW; 0 = via the CPU");
 
 /* Unit 1 S-channel ops go through the PCI owner's lock, shared with us48_pvtmon (#125). */
 static int xe_schan(void *ctx, u32 op, u32 blk, u32 addr, u32 *data, int words, u32 *ack)
@@ -40,6 +43,15 @@ static int us48_xe_probe(struct auxiliary_device *adev, const struct auxiliary_d
 	/* devres on the aux device (netdev memory), DMA on the PCI device (mask, window limit) */
 	ret = ret ?: us48_probe_common(&adev->dev, us48_pci_dev(p), us48_pci_cmic_base(p), xe_schan, p, us48_unit1_cfgs,
 				       us48_unit1_nports, 1, fw, us48_tsc_init, &u);
+	/* Stage 2 (#57): HiGig on both units, then the stacking tables; failure = per-unit hwdoms (CPU path), logged */
+	if (!ret && stack) {
+		struct us48_cmic *u0 = us48_unit0();
+		int sr = !u0 ? -ENODEV : !fw ? -ENOENT : 0;
+
+		sr = sr ?: us48_higig_up(u0, fw) ?: us48_higig_up(u, fw) ?: us48_sw_stack_up(u0, u);
+		if (sr)
+			dev_err(&adev->dev, "stack: not up (%d): cross-unit bridges via the CPU\n", sr);
+	}
 	release_firmware(fw);
 	if (ret)
 		return ret;
@@ -211,7 +223,7 @@ static int cmicrd_set(const char *val, const struct kernel_param *kp)
 static const struct kernel_param_ops cmicrd_ops = { .set = cmicrd_set };
 module_param_cb(cmicrd, &cmicrd_ops, NULL, 0200);
 
-/* Opt-in, default off (#57): echo 1 > .../higig = HiGig link bring-up on both units (no table writes); 2 = status log. */
+/* echo 1 > .../higig = HiGig link bring-up again on both units (no table writes; probe does it with stack=1); 2 = status log. */
 static int higig_set(const char *val, const struct kernel_param *kp)
 {
 	struct us48_cmic *u[2];
