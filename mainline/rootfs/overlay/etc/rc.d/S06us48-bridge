@@ -1,0 +1,26 @@
+#!/bin/sh
+# Default switch: ge2..ge48 + xe49/xe50 in one VLAN-unaware bridge br0, all ports up. ge1 stays the management port (#57).
+# Offload: unit 0 / unit 1 ports in the ASIC; frames between units cross the CPU (docs/switchdev.md "Cross-unit bridges").
+# Off switch: /etc/us48-no-bridge (file exists) leaves every port standalone. SFP 1/2 (xe51/xe52) are not in the bridge (#195).
+# STP on (kernel 802.1D): an accidental loop cable blocks a port instead of storming; forward delay 4 s (floor 2 s) = ports forward ~8 s after link.
+
+[ -e /etc/us48-no-bridge ] && exit 0
+exec 2>/dev/kmsg
+[ -d /sys/class/net/ge2 ] || { echo "us48-bridge: no ge2, skipped" > /dev/kmsg; exit 0; }
+brctl addbr br0 || { echo "us48-bridge: addbr failed rc=$?" > /dev/kmsg; exit 1; }
+brctl setfd br0 4
+brctl stp br0 on
+echo 1 > /proc/sys/net/ipv6/conf/br0/disable_ipv6
+ip link set br0 up
+n=0
+for i in $(seq 2 48) xe49 xe50; do
+	case $i in
+	[0-9]*) p=ge$i ;;
+	*) p=$i ;;
+	esac
+	[ -d /sys/class/net/$p ] || continue
+	echo 1 > /proc/sys/net/ipv6/conf/$p/disable_ipv6
+	ip link set $p up
+	brctl addif br0 $p && n=$((n + 1)) || echo "us48-bridge: addif $p failed rc=$?" > /dev/kmsg
+done
+echo "us48-bridge: br0 with $n ports" > /dev/kmsg

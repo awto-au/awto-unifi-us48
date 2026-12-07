@@ -30,6 +30,7 @@
 - `/init`: a2 role (DT compatible `ubnt,us48-a2`) = banner + console shell; a1 = `exec /sbin/init` (busybox, `/etc/inittab`: `sysinit` = `/etc/rc.sh`, `askfirst` shell on the console).
 - `/etc/rc.sh`: mounts (the SP805 awto-uboot arms, ~46 s, is fed by the kernel driver: `WATCHDOG_HANDLE_BOOT_ENABLED`, #84), hostname `us48`, `syslogd -O /tmp/messages` (no SysV IPC in the kernel: no `logread`), then `/etc/rc.d/S*` in order:
   - `S04us48-net`: insmod `us48_cmic unit0=1`, `us48_pci`, `us48_cmic_xe`; ge1/xe49/xe50 up, ge1 `192.168.25.207/24` (ip-registry `us48-boot`).
+  - `S06us48-bridge`: default switch = `br0` (VLAN-unaware, STP on, forward delay 4 s) with ge2..ge48 + xe49/xe50 up and enslaved; ge1 stays the management port, xe51/xe52 (SFP cages, #195) outside. `/etc/us48-no-bridge` skips it. Unit 0/1 frames cross the CPU, [switchdev.md](switchdev.md).
   - `S05us48-sfp`: insmod `us48_cmic_gpio`, `us48_cca_gpio` (gpio-chips the built-in sfp sockets wait for), #21, [board.md](board.md#sfp-ports-4952).
   - `S15us48-poe`: background `insmod bcm59111 fw_load=1 enable_ports=0xffffffffffff` (PoE on, all 48 ports at max power: 30 W reserved each, DT budget 1440 W; cold chips need firmware, ~4 s each;  [poe-pse.md](poe-pse.md), #26).
   - `S10us48-dma`: insmod `us48_idm_reset` (reset controller, DT `dmac_idm`), then `pl330` (DT `resets`; #84). Explicit insmod like the other scripts: no udev/depmod in the image, so DT/modalias autoload does not exist. Board 2026-11-16: `Num_Chans-8` probed on a cold boot.
