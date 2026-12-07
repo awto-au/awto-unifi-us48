@@ -6,6 +6,7 @@
 ## Start here
 
 - [mainline.md](mainline.md): mainline Linux port: base, patch series, config, build, rootfs (#15)
+- [FEATURES.md](FEATURES.md): feature list: status, default, toggle, doc/issue
 - [DECISIONS.md](DECISIONS.md): standing decisions, one line each, with issue links
 - [hardware.md](hardware.md): board hardware, console, U-Boot, flash map
 - [port-map.md](port-map.md): front panel -> chip -> software port names
@@ -45,6 +46,7 @@
 
 - [switchdev.md](switchdev.md): switchdev L2 offload in `us48_cmic`
 - [switch-model.md](switch-model.md): Linux switch model
+- [phy.md](phy.md): copper PHYs: phylib drivers, auto power-down (#58, #204)
 - [cpu-port-policy.md](cpu-port-policy.md): CPU-port meters and CoS map
 - [route-nat-fw.md](route-nat-fw.md): copper routing, NAT, firewall tests (#40)
 - [driver-internals.md](driver-internals.md): stock driver internals for the Linux switch driver (#47)
@@ -56,6 +58,11 @@
 - [leds.md](leds.md): system LED, reset button, LEDUP port LEDs (driver, sysfs, board test)
 - [ledup-stock.md](ledup-stock.md): stock LEDUP program, analysed; chain format source
 - [poe.md](poe.md): PoE (BCM59111): stock sequence and a safe Linux sequence
+- [poe-architecture.md](poe-architecture.md): PoE architecture: who drives the BCM59111 from Linux
+- [poe-pse.md](poe-pse.md): BCM59111 pse-pd driver (`kernel/bcm59111`)
+- [poe-signalling.md](poe-signalling.md): PoE signalling: detection, classification, power-up, limits
+- [poe-fw.md](poe-fw.md): BCM59111 PSE firmware: CPU, ISA, structure
+- [poe-fw-rewrite.md](poe-fw-rewrite.md): open BCM59111 PSE firmware rewrite (#26)
 - [kernel-pse.md](kernel-pse.md): stock kernel PSE platform driver, board code, gpiodev
 - [selftest.md](selftest.md): boot self-test `us48-selftest`
 

@@ -61,6 +61,10 @@ Tags: C = from source/docs, B = board-proven before this change, U = unproven (b
 - `us48_cmic.phy_dbg=1` (runtime, 0644): BMCR, BMSR x2, ANAR, LPA, CTRL1000, STAT1000, AUX19 + phylib state/link/aneg/speed/suspended/supported/advertising at connect, started, adjust_link, every 5th poll while down.
 - state numbers: 0 DOWN, 1 READY, 2 HALTED, 3 ERROR, 4 UP, 5 RUNNING, 6 NOLINK, 7 CABLETEST.
 
+## Auto power-down (APD) (#204)
+- `us48_cmic phy_apd=1` (default): an admin-up port without link sleeps and wakes on line energy (`bcm_phy_enable_apd`, shadow 0x0a). Applied in `us48_phy_resume`, i.e. at the next admin up.
+- Reason: the copper PHY quads sit in the switch die. All ports up without APD overheats die0. Link-up time is unchanged. Numbers: #204, script `scripts/apd_thermal.py`.
+
 ## Test
 - `scripts/phy_test.py` (dry run: `--dry-run`); needs `ethtool` on the board (static build in the rootfs of `wip/sensors-sfp-21`) and `CONFIG_ETHTOOL_NETLINK` for the cable test.
 - Order on the board: insmod -> `phy_test.py --only show,bound,stats,aneg,forced,octal,check,admin` -> `--ecd` run -> `--eee` run (insmod `phy_eee=1`).

@@ -11,7 +11,7 @@
 - Test images only in `kernel0` (backup slot); `kernel1` (stock), bootsel `0x1ee0000`, uboot-1, EEPROM are never written; `u-boot-env` only via the docs/autochain.md image (Dan 2026-11-15). [autochain.md](autochain.md), #73, #139
 - awto-uboot (uboot-2) loads images by TFTP; no serial YMODEM image loads. #46
 - Fans: presets only (50/70/90/100 %), no tach, no off; quiet rule is the default, 100 % switchable (Dan 2026-11-16). [fan.md](fan.md), #19, #115
-- PoE off at boot, per-port on/off. [poe.md](poe.md), #24
+- PoE on at boot on all 48 ports; kill switch `us48-poe-off` (Dan 2026-11-21). [poe.md](poe.md), #24
 - Mainline kernel base is the newest Linus tag, patch series in `mainline/` (v7.4-rc1 now). #15
 - Shared Linux store, never a fresh clone; worktree from the store (2026-11). #45
 - Upstream series (DT, bindings, pcie-iproc, US-48 device) held until Dan's go-ahead. #41
