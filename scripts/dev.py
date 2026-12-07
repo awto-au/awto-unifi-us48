@@ -1583,6 +1583,24 @@ def cmd_check_log(extra: list[str]) -> int:
     return subprocess.call([sys.executable, str(REPO / "scripts/boot_log_check.py"), *extra], cwd=REPO)
 
 
+@command("is the running image usable as a switch? ping + ssh + br0/STP + cabled ports linked (read-only, network only)",
+         args="[--wait S]", kind="meta")
+def cmd_switch_check(extra: list[str]) -> int:
+    return subprocess.call([sys.executable, str(REPO / "scripts/switch_check.py"), *extra], cwd=REPO)
+
+
+@command("N admin bounces of a cabled port pair (default ge8 <-> ge17): failure rate + link-up time",
+         args="[--pair A B] [--rounds N] [--selftest]", kind="action")
+def cmd_link_bounce(extra: list[str]) -> int:
+    return subprocess.call([sys.executable, str(REPO / "scripts/link_bounce.py"), *extra], cwd=REPO)
+
+
+@command("N software reboots: does every cabled admin-up port link after boot? (reboots the board)",
+         args="[--rounds N] [--selftest]", kind="action")
+def cmd_boot_link_check(extra: list[str]) -> int:
+    return subprocess.call([sys.executable, str(REPO / "scripts/boot_link_check.py"), *extra], cwd=REPO)
+
+
 @command("run the guard self-tests: storm_watch, flash_guard, board_guard (no board, no NIC, no relay)", kind="meta")
 def cmd_guard_selftest(_extra: list[str]) -> int:
     return run_step("guard-selftest")
