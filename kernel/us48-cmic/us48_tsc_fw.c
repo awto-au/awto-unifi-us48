@@ -624,7 +624,7 @@ int us48_tsc_1g_an(struct us48_port *p, bool an, bool sgmii)
 {
 	struct us48_cmic *u = p->u;
 	u8 l = p->cfg->lane;
-	bool alt = an && tsc1g_altcredit;
+	bool alt = an && tsc1g_altcredit && !sgmii;	/* SGMII: the PHY needs our TX word to finish AN, credits stay as init (#195) */
 	int ret = 0;
 
 	mutex_lock(&u->mdio);
@@ -647,6 +647,8 @@ int us48_tsc_1g_an(struct us48_port *p, bool an, bool sgmii)
 	if (!ret && alt)	/* stock: TX lane on, credit control on (c100 b14 only, uC fills the values), RX lane on */
 		ret = tsc_1g_tx_lane(u, l, true) ?: tsc_one(u, l, TX_CREDIT0_REG, CREDITENABLE, CREDITENABLE) ?:
 		      tsc_one(u, l, PMA_CONTROL_REG, RX_RSTB_LANE, RX_RSTB_LANE);
+	if (!ret && an && sgmii)	/* the PHY needs our AN word before the link is up: TX + RX lane on now */
+		ret = tsc_1g_tx_lane(u, l, true) ?: tsc_one(u, l, PMA_CONTROL_REG, RX_RSTB_LANE, RX_RSTB_LANE);
 	mutex_unlock(&u->mdio);
 	netdev_info(p->ndev, "1000BASE-X: CL37 AN %s%s%s: %d\n", an ? "on" : "off (forced 1G FD)", sgmii ? " SGMII slave" : "",
 		    alt ? " (stock order)" : "", ret);

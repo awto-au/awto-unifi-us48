@@ -55,6 +55,8 @@ def ssh(host: str, cmd: str, stdin: str | None = None, call_s: float = CALL_S) -
     argv = ["ssh", "-T", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={CONNECT_S}", "-o", "StrictHostKeyChecking=no",
             "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "-o", "ServerAliveInterval=5",
             "-o", "ServerAliveCountMax=2", host, cmd]
+    if os.environ.get("US48_SSH_NIC"):  # pin to one host NIC (scripts/ssh_via_nic.py, #197)
+        argv[1:1] = ["-o", f"ProxyCommand=python3 {Path(__file__).parent}/ssh_via_nic.py {os.environ['US48_SSH_NIC']} %h %p"]
     try:
         r = subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=call_s)
     except subprocess.TimeoutExpired:
