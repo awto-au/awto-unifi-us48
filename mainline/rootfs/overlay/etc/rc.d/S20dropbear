@@ -1,4 +1,4 @@
 #!/bin/sh
-# ssh: key only (/root/.ssh/authorized_keys), host keys generated on first connection (-R).
+# ssh: key only (/root/.ssh/authorized_keys); host key baked in by build_rootfs.py from private/dropbear, -R only if absent.
 mkdir -p /etc/dropbear
 dropbear -R -s -g -p 22
