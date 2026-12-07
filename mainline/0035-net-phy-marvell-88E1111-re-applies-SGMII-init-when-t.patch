@@ -1,0 +1,83 @@
+From 494b6b0a9ea45bd738669f83eaae3ceeb9897574 Mon Sep 17 00:00:00 2001
+From: Dan <dan@awto.au>
+Date: Mon, 7 Dec 2026 12:49:31 +1100
+Subject: [PATCH 35/35] net: phy: marvell: 88E1111 re-applies SGMII init when
+ the PHY reverts to power-on config (#188)
+
+- GLC-T (88E1111) in an SFP cage: on 2 of 4 boots the PHY was found in its power-on config after Linux's
+  init (HWCFG 0x9088 = 1000BASE-X AN + bypass, copper BMCR 0x0140 AN off): copper up, SGMII host link dead,
+  no carrier. A port down/up (PHY re-attach) or a manual HWCFG=SGMII + soft reset recovers it.
+- read_status (polled each second) checks the HWCFG mode while the interface is SGMII; a lost mode
+  re-runs config_init + config_aneg, warned (ratelimited).
+- A module that does not answer (I2C -EIO / 0xffff, seen mid-reset at boot) reads as link down and is
+  retried next poll: returning the error made phylib halt the PHY (WARN phy.c, BMCR power-down).
+---
+ drivers/net/phy/marvell.c | 41 +++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 39 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/net/phy/marvell.c b/drivers/net/phy/marvell.c
+index 2c688d661..ac2aadd6c 100644
+--- a/drivers/net/phy/marvell.c
++++ b/drivers/net/phy/marvell.c
+@@ -1271,6 +1271,43 @@ static int m88e1111gbe_config_init(struct phy_device *phydev)
+ 	return m88e1111_config_init(phydev);
+ }
+ 
++/* SFP module PHY that reverts to its power-on config after config_init (1000BASE-X host mode, copper
++ * AN off) leaves the SGMII host link dead with copper up: the poll re-applies the init (#188).
++ * U-Boot twin (keep in sync): shared/sfp-core sfp_phy.c sfp_phy_check(), run after network on.
++ */
++static int marvell_read_status(struct phy_device *phydev);
++
++/* module not answering (mid-reset): link down, retry next poll; an error here halts the PHY */
++static int m88e1111_no_answer(struct phy_device *phydev, int val)
++{
++	dev_dbg(&phydev->mdio.dev, "module PHY not answering (%d): link down, retry\n", val);
++	phydev->link = 0;
++	return 0;
++}
++
++static int m88e1111_read_status(struct phy_device *phydev)
++{
++	int extsr, err;
++
++	if (phydev->interface != PHY_INTERFACE_MODE_SGMII)
++		return marvell_read_status(phydev);
++
++	extsr = phy_read(phydev, MII_M1111_PHY_EXT_SR);
++	if (extsr < 0 || extsr == 0xffff)
++		return m88e1111_no_answer(phydev, extsr);
++	if ((extsr & MII_M1111_HWCFG_MODE_MASK) != MII_M1111_HWCFG_MODE_SGMII_NO_CLK) {
++		dev_warn_ratelimited(&phydev->mdio.dev, "host mode %#06x lost SGMII (power-on config?): re-init\n",
++				     extsr);
++		err = m88e1111gbe_config_init(phydev);
++		if (!err)
++			err = m88e1111_config_aneg(phydev);
++		if (err < 0)
++			return m88e1111_no_answer(phydev, err);
++	}
++	err = marvell_read_status(phydev);
++	return err < 0 ? m88e1111_no_answer(phydev, err) : err;
++}
++
+ static int marvell_1011gbe_config_init(struct phy_device *phydev)
+ {
+ 	int err;
+@@ -3783,7 +3820,7 @@ static struct phy_driver marvell_drivers[] = {
+ 		.config_inband = m88e1111_config_inband,
+ 		.config_init = m88e1111gbe_config_init,
+ 		.config_aneg = m88e1111_config_aneg,
+-		.read_status = marvell_read_status,
++		.read_status = m88e1111_read_status,
+ 		.config_intr = marvell_config_intr,
+ 		.handle_interrupt = marvell_handle_interrupt,
+ 		.resume = genphy_resume,
+@@ -3808,7 +3845,7 @@ static struct phy_driver marvell_drivers[] = {
+ 		.config_inband = m88e1111_config_inband,
+ 		.config_init = m88e1111gbe_config_init,
+ 		.config_aneg = m88e1111_config_aneg,
+-		.read_status = marvell_read_status,
++		.read_status = m88e1111_read_status,
+ 		.config_intr = marvell_config_intr,
+ 		.handle_interrupt = marvell_handle_interrupt,
+ 		.resume = genphy_resume,

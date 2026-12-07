@@ -104,9 +104,11 @@ static void xe_pcs_link_up(struct phylink_pcs *pcs, unsigned int neg_mode, phy_i
 		us48_tsc_1g_linkup(p);
 }
 
-/* 10GBASE-R: no inband (0 = as without the op); 1000BASE-X: CL37 on or off. */
+/* 10GBASE-R: no inband (0 = as without the op); 1000BASE-X: CL37 on or off; SGMII (copper SFP module PHY): forced 1G lane, no inband (#195). */
 static unsigned int xe_pcs_inband_caps(struct phylink_pcs *pcs, phy_interface_t iface)
 {
+	if (iface == PHY_INTERFACE_MODE_SGMII)
+		return LINK_INBAND_DISABLE;
 	return iface == PHY_INTERFACE_MODE_1000BASEX ? LINK_INBAND_DISABLE | LINK_INBAND_ENABLE : 0;
 }
 
@@ -244,6 +246,9 @@ int us48_xe_phylink_create(struct us48_port *p)
 	if (us48_cfg_1g(p->cfg)) {	/* no MAC pause programming yet: not advertised */
 		iface = PHY_INTERFACE_MODE_1000BASEX;
 		p->plc.mac_capabilities = MAC_1000FD;
+		/* a copper module's PHY (GLC-T, 88E1111) gets SGMII from sfp_select_interface: same forced 1G lane, 1000 Mb/s only */
+		__set_bit(PHY_INTERFACE_MODE_SGMII, p->plc.supported_interfaces);
+		__set_bit(PHY_INTERFACE_MODE_SGMII, p->pcs.supported_interfaces);
 	} else {
 		p->plc.mac_capabilities = MAC_10000FD;
 	}

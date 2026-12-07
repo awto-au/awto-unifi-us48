@@ -103,6 +103,8 @@ CONFIG_TUN=y
 # SFP cages (#21): sfp sockets (ID, DDM hwmon, ethtool -m, hot-plug, TX disable) + phylink for the xe ports; PHYLINK prompt = mainline/0025
 CONFIG_PHYLINK=y
 CONFIG_SFP=y
+# copper SFP modules (GLC-T = Marvell 88E1111 behind the module I2C 0x56) need the PHY driver; mainline/0035 = ST1008F self-heal (#195)
+CONFIG_MARVELL_PHY=y
 CONFIG_ETHTOOL_NETLINK=y
 # PoE (#26): pse-pd core for kernel/bcm59111; regulator-fixed = the PoE power budget supplies in the DT (mainline/0028)
 CONFIG_REGULATOR=y
