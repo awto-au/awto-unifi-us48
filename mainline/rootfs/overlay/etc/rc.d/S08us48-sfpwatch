@@ -1,0 +1,9 @@
+#!/bin/sh
+# SFP module watch (#139): DDM temperature levels + link-state resets for xe49..xe52, ports from /etc/sfpwatch.conf.
+# Core: awto-sfp-core sfpwatch/. Log: syslog (/tmp/messages), tag sfpwatch. Off switch: /etc/us48-no-sfpwatch.
+
+[ -e /etc/us48-no-sfpwatch ] && exit 0
+[ -x /usr/sbin/sfpwatch ] || { echo "us48-sfpwatch: /usr/sbin/sfpwatch missing" > /dev/kmsg; exit 1; }
+mkdir -p /run/sfpwatch
+/usr/sbin/sfpwatch > /dev/null 2>&1 &
+echo "us48-sfpwatch: started pid $!" > /dev/kmsg
