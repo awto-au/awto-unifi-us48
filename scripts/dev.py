@@ -658,12 +658,11 @@ def _load_image(s: console.Session, baud: int, image: Path | None = None) -> tup
     return s, size
 
 
-# SP805 @0x18039000 (bcm-hr2.dtsi). Armed from U-Boot so a kernel that panics/hangs before sp805-wdt probes still
-# resets the chip (no power-cycle). 50 MHz wdog clock: LOAD s to IRQ, reset at the 2nd expiry (2 x LOAD).
-# 46 s = 1.25 x worst case ~37 s: arm -> handover 8 s (uboot-2 flash read, #20) + handover -> userspace ~29 s
-# (14 MB mainline image, #15). Linux sp805-wdt sees it running and keeps feeding it.
+# SP805 @0x18039000 (bcm-hr2.dtsi). Armed from U-Boot so a kernel that panics/hangs before sp805-wdt probes still resets the chip.
+# After the probe the kernel feeds it (HANDLE_BOOT_ENABLED). Arming time = 1.25x the slowest profile's bootm -> probe (#168):
+# 10 s covers the debug profile; us48boot arms 1.25 s for a normal image. Reset time = LOAD / 25 MHz; US48_SP805_S = bench override.
 SP805 = 0x18039000
-SP805_LOAD = 50_000_000 * 23
+SP805_LOAD = int(float(os.environ.get("US48_SP805_S", "10")) * 25_000_000)
 
 
 def _arm_sp805(s: console.Session, prompt: bytes | list[bytes] = PROMPT) -> bool:

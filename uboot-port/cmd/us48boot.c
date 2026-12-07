@@ -9,6 +9,7 @@
 #include <vsprintf.h>
 #include <linux/sizes.h>
 #include <linux/errno.h>
+#include <linux/string.h>
 #include <linux/delay.h>
 #include <asm/io.h>
 #ifdef CONFIG_US48_POE
@@ -98,8 +99,10 @@ static int do_us48boot(struct cmd_tbl *cmdtp, int flag, int argc, char *const ar
 	if (ret)
 		return us48_fail("cp.l image", ret);
 	puts("us48boot: image read\n");
-	/* Same arming as dev.py _arm_sp805: 10 s boot WDT is shorter than a debug kernel's time to sp805-wdt probe. */
-	ret = run_command("mw.l 18039c00 1acce551; mw.l 18039000 448b9b80; mw.l 18039008 3", 0);
+	/* Arm for the profile that is about to boot: bootm -> sp805 probe is about 1 s normal, 8 s debug; 1.25x (numbers: #168) */
+	snprintf(cmd, sizeof(cmd), "mw.l 18039c00 1acce551; mw.l 18039000 %x; mw.l 18039008 3",
+		 (strstr(image_get_name(hdr), "-norm") ? 31250000 : 250000000));	/* 1.25 s / 10 s at 25 MHz (2 stages x 50 MHz) */
+	ret = run_command(cmd, 0);
 	if (ret)
 		return us48_fail("SP805 arm", ret);
 	snprintf(cmd, sizeof(cmd), "bootm 0x%x", US48_LOADBUF);

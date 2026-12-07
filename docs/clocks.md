@@ -82,8 +82,8 @@
 
 ## Watchdog during every experiment
 
-- uboot-2 and `dev.py` arm the SP805 at `0x18039000` before `bootm`: load `50_000_000 * 23`, IRQ at ~23 s, reset at ~46 s (C `scripts/dev.py:591-603`). APB is unchanged by E1-E4, so the 46 s is unchanged.
-- The ARM clock does not clock the SP805 (APB). A hung CPU at 800 resets the board in ~46 s once armed; U-Boot then restores 400. C (SP805 reset verified, #11), I (full recovery).
+- uboot-2 and `dev.py` arm the SP805 at `0x18039000` before `bootm`: load = seconds x 25 MHz (`us48boot` 1.25 s normal / 10 s other profiles, `dev.py` 10 s, `US48_SP805_S` overrides; #168) (C `scripts/dev.py:591-603`). APB is unchanged by E1-E4, so the 46 s is unchanged.
+- The ARM clock does not clock the SP805 (APB). A hung CPU at 800 resets the board within the arming time (10 s from dev.py) once armed; U-Boot then restores 400. C (SP805 reset verified, #11), I (full recovery).
 - Order: arm SP805 first, then the clock `mw` lines, then verify (`md`), then `bootm`. Send as one batch; the whole thing must finish well inside 23 s.
 - Before the SP805 is armed (prompt phase) the uboot-1 private A9 WDT (30 s at 200 MHz, ~15 s at 400 MHz PERIPHCLK) covers a hang. C uboot.md §2
 

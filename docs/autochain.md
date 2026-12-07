@@ -167,3 +167,9 @@ Cold power-cycle x2, t0 = relay ON call (normal profile, quiet off, a1 at 1000 M
 
 - Cmdline `loglevel=5` (defconfig): console prints errors and warnings only; info lines stay in the ring buffer (`dmesg`). `earlycon` kept. Console speed stays 115200 (460800 is above the MAX3321 rating, docs/uboot.md section 8).
 - Why: 281 lines / 24 KB printed during the 4.7 s kernel boot = 2.1 s of UART time at 115200 on the one CPU. Bench 2026-12-06: `us48-net: done` 4.7 -> 2.9 s, `ge1: link up` 7.75 -> 5.98 s, first ssh answer about 14 -> 12.1 s.
+
+## SP805 arming (#168)
+
+- Armed right before `bootm`; the kernel feeds it from its own probe (`WATCHDOG_HANDLE_BOOT_ENABLED`), so the window only covers decompress + early boot to `sp805-wdt`.
+- `us48boot` reads the uImage name: `-norm` = 1.25 s, anything else 10 s. `dev.py` bench flows use 10 s (`US48_SP805_S` overrides). Reset time = LOAD / 25 MHz.
+- Bench 2026-12-07 (RAM-armed at the prompt, then `bootm`; reset banner before `us48-net: done` = too short): normal image 0.9 s fails, 1.0 s survives; debug image 7 s fails, 8 s survives. Values are 1.25x the slowest survivor.
