@@ -278,3 +278,54 @@ void us48_xe_phylink_destroy(struct us48_port *p)
 	fwnode_handle_put(p->moddef0);
 	p->moddef0 = NULL;
 }
+
+/*
+ * Bench: echo "xe52 r 0x1b" | "xe52 rp <page> <reg>" | "xe52 w <reg> <val>" | "xe52 wp <page> <reg> <val>" | "xe52 an 0|1" | "xe52 tw <reg> <mask> <val>" > /sys/module/us48_cmic/parameters/modphy
+ * Reads/writes a register of the copper module's PHY (88E1111 behind the module I2C) and logs it.
+ */
+static int modphy_set(const char *val, const struct kernel_param *kp)
+{
+	char name[IFNAMSIZ], op[4];
+	unsigned int a = 0, b = 0, c = 0;
+	struct net_device *nd;
+	struct phy_device *ph;
+	int n, ret = 0;
+
+	n = sscanf(val, "%15s %3s %i %i %i", name, op, &a, &b, &c);
+	if (n < 3)
+		return -EINVAL;
+	nd = dev_get_by_name(&init_net, name);
+	if (!nd)
+		return -ENODEV;
+	ph = nd->phydev;
+	if (!ph) {
+		dev_put(nd);
+		return -ENODEV;
+	}
+	if (!strcmp(op, "r"))
+		netdev_info(nd, "modphy r %#x = %#x\n", a, phy_read(ph, a) & 0xffff);
+	else if (!strcmp(op, "rp") && n >= 4)
+		netdev_info(nd, "modphy rp page %u reg %#x = %#x\n", a, b, phy_read_paged(ph, a, b) & 0xffff);
+	else if (!strcmp(op, "w") && n >= 4)
+		netdev_info(nd, "modphy w %#x <- %#x: %d\n", a, b, phy_write(ph, a, b));
+	else if (!strcmp(op, "tw") && n >= 5) {	/* lane TSC RMW: tw <reg> <mask> <val> (AER = this port's lane) */
+		struct us48_port *p = netdev_priv(nd);
+		struct us48_cmic *u = p->u;
+		u16 v = 0;
+
+		mutex_lock(&u->mdio);
+		ret = us48_tsc_wr(u, TSC_AER, p->cfg->lane) ?: us48_tsc_rd(u, a, &v) ?:
+		      us48_tsc_wr(u, a, (v & ~b) | (c & b));
+		mutex_unlock(&u->mdio);
+		netdev_info(nd, "modphy tw %#x mask %#x <- %#x (was %#x): %d\n", a, b, c, v, ret);
+	} else if (!strcmp(op, "an") && n >= 3)	/* our lane CL37 AN on/off (the forced 1G lane = off) */
+		netdev_info(nd, "modphy an %u: %d\n", a, us48_tsc_1g_an(netdev_priv(nd), a));
+	else if (!strcmp(op, "wp") && n >= 5)
+		netdev_info(nd, "modphy wp page %u reg %#x <- %#x: %d\n", a, b, c, phy_write_paged(ph, a, b, c));
+	else
+		ret = -EINVAL;
+	dev_put(nd);
+	return ret;
+}
+static const struct kernel_param_ops modphy_ops = { .set = modphy_set };
+module_param_cb(modphy, &modphy_ops, NULL, 0200);

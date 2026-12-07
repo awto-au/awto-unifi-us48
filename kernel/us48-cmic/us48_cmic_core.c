@@ -1870,6 +1870,19 @@ struct us48_cmic *us48_unit0(void)
 }
 EXPORT_SYMBOL_GPL(us48_unit0);
 
+/* echo 1 > /sys/module/us48_cmic/parameters/tsc0: log the TSC lane + XLMAC state and MIBs of unit 0's SFP ports (unit 1: us48_cmic_xe `tsc`) */
+static int tsc0_set(const char *val, const struct kernel_param *kp)
+{
+	struct us48_cmic *u = READ_ONCE(unit0_u);
+
+	if (!u)
+		return -ENODEV;
+	us48_tsc_dump(u);
+	return 0;
+}
+static const struct kernel_param_ops tsc0_ops = { .set = tsc0_set };
+module_param_cb(tsc0, &tsc0_ops, NULL, 0200);
+
 static bool sfp_unit0_10g;
 module_param(sfp_unit0_10g, bool, 0444);
 MODULE_PARM_DESC(sfp_unit0_10g, "run unit 0 xe51/xe52 (SFP, 1G cages) at 10G instead of 1000BASE-X: TX drops after sync on this board (#78)");
