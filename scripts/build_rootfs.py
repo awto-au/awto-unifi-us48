@@ -16,7 +16,7 @@
 - ethtool (7.2, static, netlink via libmnl) likewise, /usr/sbin/ethtool (SFP `ethtool -m`, #21); cached in tmp/rootfs/tools-bin/ethtool.
 
 - --tools (#84, debug image only): static test tools into <stage>/usr/bin: memtester, cyclictest (rt-tests, with the
-  tools/numa-stub libnuma stand-in), tinymembench, plus tools/us48bench.c and tools/rngtest.c. Built tools are cached in
+  tools/numa-stub libnuma stand-in), tinymembench, plus tools/us48bench.c, tools/rngtest.c, tools/pktblast.c (#203). Built tools are cached in
   tmp/rootfs/tools-bin; delete a file there to rebuild it. Normal profile has none (keeps the 13 MiB slot).
 
 Usage: build_rootfs.py [--toolchain-only] [--stage DIR] [--regen-busybox-config] [--jobs N] [--tools]
@@ -425,14 +425,14 @@ def build_tools(jobs: int, stage: Path) -> None:
              f"CFLAGS={' '.join(ARCH_FLAGS)} -I{stub} -I{src}/src/include -include musl-sched.h", f"LDFLAGS=-static -L{obj}", "cyclictest"], cwd=src)
         run([f"{CROSS}strip", str(src / "cyclictest")])
         shutil.copy2(src / "cyclictest", TOOLS_BIN / "cyclictest")
-    for name in ("us48bench", "rngtest"):  # our own, rebuilt every time (a second)
+    for name in ("us48bench", "rngtest", "pktblast"):  # our own, rebuilt every time (a second)
         run([*cc_cmd(), "-Wall", "-Wextra", "-o", str(TOOLS_BIN / name), str(ROOT / f"tools/{name}.c")])
         run([f"{CROSS}strip", str(TOOLS_BIN / name)])
     dst = stage / "usr/bin"
     dst.mkdir(parents=True, exist_ok=True)
-    for name in ("memtester", "tinymembench", "cyclictest", "us48bench", "rngtest"):
+    for name in ("memtester", "tinymembench", "cyclictest", "us48bench", "rngtest", "pktblast"):
         shutil.copy2(TOOLS_BIN / name, dst / name)
-    log("tools staged: " + ", ".join(f"{n} {(dst / n).stat().st_size} B" for n in ("memtester", "tinymembench", "cyclictest", "us48bench", "rngtest")))
+    log("tools staged: " + ", ".join(f"{n} {(dst / n).stat().st_size} B" for n in ("memtester", "tinymembench", "cyclictest", "us48bench", "rngtest", "pktblast")))
 
 
 def write_conf(stage: Path) -> None:
