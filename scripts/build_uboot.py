@@ -58,8 +58,8 @@ MKUIMAGE = ROOT / "scripts/mkuimage.py"
 LOADADDR = 0x04000000  # = CONFIG_TEXT_BASE in us48_defconfig, checked after the build
 DEFCONFIG = "us48_defconfig"
 CFG_OPTS: list = []  # extra scripts/config args applied after the defconfig (--cpu-mhz)
-ENV_READ = 0x200000  # `sf read` size in the flashed env bootcmd = the 2 MiB uboot slot (docs/autochain.md)
-MAX_IMAGE = ENV_READ  # no serial loads any more; the slot is the limit
+from autochain_env import UBOOT_READ_BYTES as ENV_READ  # `sf read` size in the flashed env bootcmd (docs/autochain.md, #164)
+MAX_IMAGE = 0x200000  # the 2 MiB uboot slot; above ENV_READ the image can be built and RAM-booted but not flashed
 # worktree add: ~9k files, seconds; store git calls are local
 GIT_TIMEOUT = 120
 # stall guard (awto-dan#53): no output for STALL_S = hung; backstop = 3x a ~2 min cold build

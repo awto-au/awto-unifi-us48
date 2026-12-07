@@ -1416,6 +1416,11 @@ def cmd_flash_net(extra: list[str]) -> int:
     if size > slot_len:
         log(f"{image.name} is {size} B, slot {slot} holds {slot_len} B", "FATAL")
         return 1
+    import autochain_env
+    if slot == "uboot" and size > autochain_env.UBOOT_READ_BYTES:
+        log(f"{image.name} is {size} B, the live env reads only {autochain_env.UBOOT_READ_BYTES} B of the awto-uboot slot: "
+            "rewrite the env first (autochain_env.py --size, u2_flash_env.py; #164)", "FATAL")
+        return 1
     want = hashlib.sha256(image.read_bytes()).hexdigest()
     if not console.restart(console.BAUD):
         return 1

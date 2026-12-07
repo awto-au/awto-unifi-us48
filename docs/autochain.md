@@ -173,3 +173,9 @@ Cold power-cycle x2, t0 = relay ON call (normal profile, quiet off, a1 at 1000 M
 - Armed right before `bootm`; the kernel feeds it from its own probe (`WATCHDOG_HANDLE_BOOT_ENABLED`), so the window only covers decompress + early boot to `sp805-wdt`.
 - `us48boot` reads the uImage name: `-norm` = 1.25 s, anything else 10 s. `dev.py` bench flows use 10 s (`US48_SP805_S` overrides). Reset time = LOAD / 25 MHz.
 - Bench 2026-12-07 (RAM-armed at the prompt, then `bootm`; reset banner before `us48-net: done` = too short): normal image 0.9 s fails, 1.0 s survives; debug image 7 s fails, 8 s survives. Values are 1.25x the slowest survivor.
+
+## Env read size (#164)
+
+- Live env (flashed 2026-12-07, crc32 `298c542b`): `bootcmd=sf probe 0 50000000; sf read 0x01000000 0xe0000 0xf0000; bootm 0x01000000`. It reads 960 KiB of the awto-uboot slot, not the 2 MiB slot. Current chain image 881,872 B; the build (`build_uboot.py`) and `dev.py flash-net` refuse/warn above `autochain_env.UBOOT_READ_BYTES` (0xF0000): rewrite the env first (`autochain_env.py --size 0x<new> --hz 50000000`, `u2_flash_env.py --expect-live 298c542b`).
+- Previous env (crc32 `5e0fbaf4`, 2 MiB read) = `autochain_env.py --size 0x200000 --hz 50000000` on the stock backup; byte-identical rebuild checked 2026-12-07.
+- Bench 2026-12-07, uboot-1 banner -> awto-uboot banner (3 reboots each, identical to 1 ms): 2 MiB `sf read` 1.771 s; 960 KiB `sf read` 1.552 s (-0.22 s); `cp.l` from the BSPI window 2.196 s (+0.43 s: uboot-1 runs with caches off, so word-wise window reads are slow). `cp.l` not used.

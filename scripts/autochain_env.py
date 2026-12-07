@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """autochain_env — build the uboot-1 env image for the awto-uboot auto-chain (#63, docs/autochain.md).
 
-  scripts/autochain_env.py --base private/backups/<ts>/mtd1-u-boot-env.bin --size 842736 [--hz 50000000] [--xip]
+  scripts/autochain_env.py --base private/backups/<ts>/mtd1-u-boot-env.bin --size 842736 [--hz 50000000] [--xip | --cp 0x200000]
   scripts/autochain_env.py --restore --base <backup mtd1>     (image = base unchanged, for recovery)
 
 - Layout (C, docs/uboot.md): u32 LE CRC32 over bytes 4..65535, then NUL-separated vars, 0xff fill. No redundant flag.
@@ -19,6 +19,7 @@ LOG = REPO / "tmp/logs/autochain_env.log"
 ENV_SIZE = 0x10000
 FLASH_OFF = 0xC0000
 KERNEL0_HEAD = 0xE0000
+UBOOT_READ_BYTES = 0xF0000  # the live env bootcmd reads this much of the awto-uboot slot (#164): the chain image must fit, else rebuild + rewrite the env
 XIP_BASE = 0x1C000000  # BSPI window, docs/uboot.md addresses
 
 
@@ -64,6 +65,7 @@ def main() -> int:
     ap.add_argument("--size", type=lambda x: int(x, 0), help="exact uImage size incl. 64 B header")
     ap.add_argument("--hz", type=int, default=0, help="sf probe 0 <hz>; 0 = no hz argument")
     ap.add_argument("--xip", action="store_true", help="bootm straight from the BSPI window instead of sf read")
+    ap.add_argument("--cp", type=lambda x: int(x, 0), metavar="BYTES", help="cp.l BYTES of the slot from the BSPI window to RAM, then bootm (no sf probe/read; #164)")
     ap.add_argument("--restore", action="store_true", help="output the base unchanged")
     ap.add_argument("--out", type=Path, default=REPO / "tmp/autochain/env.bin")
     a = ap.parse_args()
@@ -73,11 +75,13 @@ def main() -> int:
         img = base
     else:
         probe = f"sf probe 0 {a.hz}" if a.hz else "sf probe 0"
-        if a.xip:
+        if a.cp:
+            cmd = f"cp.l 0x{XIP_BASE + KERNEL0_HEAD:x} 0x01000000 0x{(a.cp + 3) // 4:x}; bootm 0x01000000"
+        elif a.xip:
             cmd = f"bootm 0x{XIP_BASE + KERNEL0_HEAD:x}"
         else:
             if a.size is None:
-                ap.error("--size required unless --xip/--restore")
+                ap.error("--size required unless --xip/--cp/--restore")
             cmd = f"{probe}; sf read 0x01000000 0x{KERNEL0_HEAD:x} 0x{a.size:x}; bootm 0x01000000"
         img = build(base, cmd, "0")
     nkv, _ = parse(img)
