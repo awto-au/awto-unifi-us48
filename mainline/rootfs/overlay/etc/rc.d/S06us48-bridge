@@ -1,6 +1,6 @@
 #!/bin/sh
 # Default switch: ge2..ge48 + xe49/xe50 in one VLAN-unaware bridge br0, all ports up. ge1 stays the management port (#57).
-# Offload: unit 0 / unit 1 ports in the ASIC; frames between units cross the CPU (docs/switchdev.md "Cross-unit bridges").
+# Offload: both units in the ASIC; frames between units cross the HiGig stack link (us48_cmic_xe stack=1, docs/switchdev.md "Cross-unit bridges").
 # Off switch: /etc/us48-no-bridge (file exists) leaves every port standalone. SFP 1/2 (xe51/xe52) are not in the bridge (#195).
 # STP on (kernel 802.1D): an accidental loop cable blocks a port instead of storming; forward delay 4 s (floor 2 s) = ports forward ~8 s after link.
 

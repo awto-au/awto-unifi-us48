@@ -127,12 +127,12 @@ def scan_line(line: str) -> str | None:
 
 def selftest() -> int:
     ok = ["sf probe 0", "sf read 0x2000000 0xe0000 0x1000", "sf erase 200000 d00000",
-          "sf write 0x1000000 0x200000 0xd00000", "sf erase 0xe0000 0x100000", "dd if=/dev/mtd4 of=/tmp/x",
+          "sf write 0x1000000 0x200000 0xc00000", "sf erase 0xe0000 0x100000", "dd if=/dev/mtd4 of=/tmp/x",
           "flashcp x /dev/mtd3", "sf update 0x2000000 0xbe0000 0x400000", "setenv bootcmd 'sf probe 0'"]
     bad = ["sf erase 0xc0000 0x10000", "sf write 0x1000000 0x1ee0000 0x30", "sf write 0x1000000 0xfe0000 0x100000",
            "sf erase 0x1ff0000 0x10000", "sf update 0x2000000 0x0 0x20000", "sf erase 0xd0000 0x10000", "saveenv",
            "env save", "fw_setenv bootcmd x", "usetmac 00:11:22:33:44:55", "sf write 0x1000000 zz 10", "sf erase 0x0",
-           "flashcp x /dev/mtd4", "dd if=x of=/dev/mtdblock1", "sf probe 0; sf erase 0xc0000 0x1000",
+           "flashcp x /dev/mtd5", "dd if=x of=/dev/mtdblock1", "sf probe 0; sf erase 0xc0000 0x1000",
            "sf erase 0xdf000 0x2000"]
     fails = 0
     for c in ok:
