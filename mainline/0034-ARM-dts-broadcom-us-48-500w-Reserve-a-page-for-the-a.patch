@@ -1,0 +1,37 @@
+From 76ffea765c85f8cd8c0041205025dd54bf3fd16b Mon Sep 17 00:00:00 2001
+From: Dan on Selwyn <dan@awto.au>
+Date: Mon, 7 Dec 2026 10:54:50 +1100
+Subject: [PATCH 34/34] ARM: dts: broadcom: us-48-500w: Reserve a page for the
+ awto-uboot unit 1 stall marker
+
+Shrink ramoops by one page and reserve it: awto-uboot sets a flag in DRAM before its first
+access to the BCM53346 and clears it afterwards; a flag left set means that access stalled
+and Linux must not touch the chip either.
+---
+ .../boot/dts/broadcom/bcm53344-ubnt-unifi-us-48-500w.dts  | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/boot/dts/broadcom/bcm53344-ubnt-unifi-us-48-500w.dts b/arch/arm/boot/dts/broadcom/bcm53344-ubnt-unifi-us-48-500w.dts
+index b5b2a9745..f44e18ec7 100644
+--- a/arch/arm/boot/dts/broadcom/bcm53344-ubnt-unifi-us-48-500w.dts
++++ b/arch/arm/boot/dts/broadcom/bcm53344-ubnt-unifi-us-48-500w.dts
+@@ -51,12 +51,18 @@ a2_mem: a2@4000000 {
+ 		/* us48-health boot record (pstore pmsg, RAM only): above the a2 carveout, below awto-uboot's malloc + stack */
+ 		ramoops@6e000000 {
+ 			compatible = "ramoops";
+-			reg = <0x6e000000 0x100000>;
++			reg = <0x6e000000 0xff000>;
+ 			no-map;
+ 			record-size = <0x10000>;
+ 			console-size = <0x40000>;
+ 			pmsg-size = <0x40000>;
+ 		};
++
++		/* awto-uboot <-> Linux flag, survives warm resets: set while unit 1's first access is in flight (#167) */
++		wedge@6e0ff000 {
++			reg = <0x6e0ff000 0x1000>;
++			no-map;
++		};
+ 	};
+ 
+ 	/* Consumer of a2_mem and carrier of the layout inside it */

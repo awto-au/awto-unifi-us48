@@ -12,6 +12,7 @@
 #include <time.h>
 #include <vsprintf.h>
 #include <asm/io.h>
+#include <cpu_func.h>
 #include "us48_hwdb.h"
 #include "us48_pcie.h"
 
@@ -125,6 +126,27 @@ bool us48_pcie_up(void)
 #define U1_MARK_PROBING	0x31554d43U	/* "CMU1" */
 #define U1_ID		((void __iomem *)(EP_BAR0 + HW_PAXB1_EP_BASE + 0x400))	/* endpoint config mirror: vendor/device */
 
+/*
+ * DRAM marker (#167), outside unit 1: a wedged unit 1 already stalls on the first BAR0 read, before the PAXB marker above
+ * can be armed, so that boot loops. Set before that read, cleared once the BAR2 probe returns. DRAM survives the SP805 and
+ * warm resets; a power cycle enters through the PERST# cycle in pcie_init() and clears it. Last page of the ramoops
+ * reserved region (DT mainline/0034); Linux (us48_pci) reads it before touching unit 1.
+ */
+#define WEDGE_ADDR	0x6e0ff000UL
+#define WEDGE_MAGIC	0x44474557U
+
+static bool wedge_is_set(void)
+{
+	return readl((void __iomem *)WEDGE_ADDR) == WEDGE_MAGIC && readl((void __iomem *)(WEDGE_ADDR + 4)) == ~WEDGE_MAGIC;
+}
+
+static void wedge_write(u32 v)
+{
+	writel(v, (void __iomem *)WEDGE_ADDR);
+	writel(~v, (void __iomem *)(WEDGE_ADDR + 4));
+	flush_dcache_range(WEDGE_ADDR, WEDGE_ADDR + 64);	/* to DRAM before a stall resets the CPU */
+}
+
 /* true = BAR2 may be read (marker armed; call us48_unit1_cmic_done()); false = skip all unit 1 CMIC access, already logged */
 bool us48_unit1_cmic_arm(void)
 {
@@ -134,19 +156,27 @@ bool us48_unit1_cmic_arm(void)
 		printf("unit 1: PCIe link down, CMIC access skipped\n");
 		return false;
 	}
+	if (wedge_is_set()) {
+		printf("unit 1: SKIPPED, an earlier boot stalled on its first access (DRAM marker set); power-cycle clears. Fans: no unit 1 frames\n");
+		return false;
+	}
+	wedge_write(WEDGE_MAGIC);	/* before the first unit 1 BAR read */
 	v = readl(U1_ID);
 	if (v != EP_VID_DID) {
 		printf("unit 1: BAR0 PAXB id reads %#x (want %#x), CMIC access skipped\n", v, EP_VID_DID);
+		wedge_write(0);		/* the read returned: not a stall */
 		return false;
 	}
 	v = readl(U1_MARK);
 	if (v == U1_MARK_PROBING) {
 		printf("unit 1: CMIC SKIPPED, an earlier boot stalled on it (probe marker set); power-cycle to clear. Fans: no unit 1 frames\n");
+		wedge_write(0);		/* BAR0 reads work: the PAXB marker guards the CMIC from here */
 		return false;
 	}
 	writel(U1_MARK_PROBING, U1_MARK);
 	if (readl(U1_MARK) != U1_MARK_PROBING) {
 		writel(0, U1_MARK);
+		wedge_write(0);
 		printf("unit 1: probe marker does not hold, CMIC access skipped\n");
 		return false;
 	}
@@ -157,6 +187,7 @@ bool us48_unit1_cmic_arm(void)
 void us48_unit1_cmic_done(bool ok)
 {
 	writel(0, U1_MARK);
+	wedge_write(0);
 	cmic_ok = ok;
 }
 
@@ -168,6 +199,7 @@ static int pcie_init(void)
 	dump("entry");
 	if (!(readl(PAXB(HW_PAXB0_CLK_CONTROL)) & HW_PAXB0_CLK_CONTROL_RC_PCIE_RST_OUTPUT_MASK) || !link_up()) {
 		t0 = perst_cycle();
+		wedge_write(0);		/* PERST# held low from power-up: a power cycle, the stale marker is DRAM noise or decay */
 		printf("pcie: PERST# cycled (assert %d us)\n", PERST_ASSERT_US);
 		windows();
 		while (!link_up()) {

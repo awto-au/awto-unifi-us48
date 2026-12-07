@@ -1396,8 +1396,9 @@ def _ensure_stock() -> bool:
         log(f"{img.relative_to(REPO)} missing: building it (build_uboot.py --stock)")
         if subprocess.run([sys.executable, str(REPO / "scripts/build_uboot.py"), "--stock"]).returncode:
             return False
-    log(f"board state {st}: stock only through scripts/stock_ramboot.py --cycle (relay power cycle, RAM only)", "WARN")
-    return subprocess.run([sys.executable, str(REPO / "scripts/stock_ramboot.py"), "--cycle"]).returncode == 0
+    # --reboot (Linux `reboot` over ssh), not --cycle: the relay no longer powers the board (#193)
+    log(f"board state {st}: stock only through scripts/stock_ramboot.py --reboot (RAM only)", "WARN")
+    return subprocess.run([sys.executable, str(REPO / "scripts/stock_ramboot.py"), "--reboot"]).returncode == 0
 
 
 @command("write an image to a kernel0 slot FROM STOCK over the LAN (scp + dd mtdblock3 + sha256), then boot it",

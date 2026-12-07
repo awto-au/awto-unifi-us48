@@ -412,6 +412,24 @@ static const struct file_operations poke_fops = {
 
 /* --- PCI --- */
 
+/* awto-uboot DRAM marker (#167): unit 1 stalled its first BAR read on an earlier boot. Read it before any access to the chip. */
+#define US48_WEDGE_ADDR		0x6e0ff000UL	/* DT reserved-memory us48-wedge (mainline/0034) */
+#define US48_WEDGE_MAGIC	0x44474557U
+
+static bool us48_wedge_marked(struct device *dev)
+{
+	u32 *m = memremap(US48_WEDGE_ADDR, 8, MEMREMAP_WC);
+	bool set;
+
+	if (!m)
+		return false;
+	set = m[0] == US48_WEDGE_MAGIC && m[1] == ~US48_WEDGE_MAGIC;
+	memunmap(m);
+	if (set)
+		dev_err(dev, "unit 1 stalled awto-uboot's first access on an earlier boot (DRAM marker set): not touching it, unit 1 is absent until a power cycle\n");
+	return set;
+}
+
 static int us48_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 {
 	static const char * const names[ADEV_NUM] = {
@@ -426,6 +444,8 @@ static int us48_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 
 	/* 01:00.1 shares the ID; only function 0 carries BAR0/BAR2 as used here */
 	if (PCI_FUNC(pdev->devfn) != 0)
+		return -ENODEV;
+	if (us48_wedge_marked(&pdev->dev))
 		return -ENODEV;
 	ret = pcim_enable_device(pdev);
 	if (ret)
