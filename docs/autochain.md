@@ -145,7 +145,7 @@ Cold power-cycle x2, t0 = relay ON call (normal profile, quiet off, a1 at 1000 M
 - Stock first stage chain: power-on to shell was ~140-220 s on stock, ~32 s from flash earlier today (debug image, no autoboot).
 - No kernel initcall gap above 0.16 s (dmesg deltas): kernel init is spread, nothing to cut.
 - `sf probe` clock 12.5 / 25 / 50 MHz: identical `sf read` time (0.482 s for 3.7 MB, crc `6dfd3b22`); `crc32` over 3.7 MB with caches = 0.060 s, so skipping the bootm data CRC saves under 0.1 s (kept).
-- `cp.l` from the BSPI window `0x1c2e0000`: 0.321 s for the same bytes (crc identical) vs 0.482 s: -0.16 s, built (`tmp/us48boot_xip.c`) but not flashed (host to board network down at the time, TFTP flash path needs it).
+- `us48boot` reads the image with `cp.l` from the BSPI window `0x1c2e0000` (flashed 2026-12-07, #162): 0.44 s against 0.67 s for `sf read` of the same 0x507852 bytes at the awto-uboot prompt, crc identical; `bootm` still checks the data CRC.
 - Remaining waits: uboot-1 to awto-uboot 2.8 s (fixed: env reads the whole 2 MiB slot, uboot-1 verify), bootdelay 1.0 s (fixed by the 1 s window decision), kernel 1.4 s, userspace 0.6 s.
 - Network after a cold flash boot (#34): the stock trace's pipe-reset DONE polls were dropped from the replay, so the next range started while the previous one ran. With I/D caches on (#75) the S-channel ops are fast enough to overlap: L2X only half cleared (entries >= 0x2000 NAK on read), `L2_ENTRY_PARITY_STATUS` nonzero, L2 insert NAK in awto-uboot and Linux.
   - Fix: `bcm_cmic_hr2_init.c` polls DONE (bit 18, 5 ms) after each nonzero write to `ING_HW_RESET_CONTROL_2` / `EGR_HW_RESET_CONTROL_1`.

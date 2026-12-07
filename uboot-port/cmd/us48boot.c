@@ -15,6 +15,7 @@
 #include "../board/ubiquiti/us48/us48_fan.h"
 #endif
 
+#define US48_XIP_BASE	0x1c000000	/* flash offset 0 as the CPU sees it (uboot-1 leaves BSPI set up), docs/autochain.md */
 #define US48_KSLOT_OFF	0x2e0000	/* kernel0 slot after the 2 MiB awto-uboot slot (dev.py SLOTS, docs/autochain.md) */
 #define US48_KSLOT_SIZE	0xd00000	/* 13 MiB, to the end of kernel0 */
 #define US48_LOADBUF	0x01000000	/* same RAM address as every other path (CONFIG_SYS_LOAD_ADDR) */
@@ -90,10 +91,12 @@ static int do_us48boot(struct cmd_tbl *cmdtp, int flag, int argc, char *const ar
 	if (!len || len > US48_KSLOT_SIZE - sizeof(*hdr))
 		return us48_fail("uImage data length outside the slot", len);
 	printf("us48boot: header ok, %u B\n", len);
-	snprintf(cmd, sizeof(cmd), "sf read 0x%x 0x%x 0x%x", US48_LOADBUF, US48_KSLOT_OFF, (u32)sizeof(*hdr) + len);
+	/* Image through the BSPI XIP window (flash offset 0 at 0x1c000000): 0.32 s against 0.48 s for `sf read` (#162); bootm checks the data CRC */
+	snprintf(cmd, sizeof(cmd), "cp.l 0x%x 0x%x 0x%x", US48_XIP_BASE + US48_KSLOT_OFF, US48_LOADBUF,
+		 ((u32)sizeof(*hdr) + len + 3) / 4);
 	ret = run_command(cmd, 0);
 	if (ret)
-		return us48_fail("sf read image", ret);
+		return us48_fail("cp.l image", ret);
 	puts("us48boot: image read\n");
 	/* Same arming as dev.py _arm_sp805: 10 s boot WDT is shorter than a debug kernel's time to sp805-wdt probe. */
 	ret = run_command("mw.l 18039c00 1acce551; mw.l 18039000 448b9b80; mw.l 18039008 3", 0);
