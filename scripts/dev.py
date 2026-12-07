@@ -833,7 +833,9 @@ def _u2_tftp(s: console.Session, name: str) -> bool:
         with _tftp_server() as (host, port):
             # Warm the path first: link wait + sw1 STP forwarding delay + ARP make the first RRQ get lost, and the
             # restarted RRQ then races the server's first transfer thread ("First block is not block 1").
-            s.send_line(f"setenv ipaddr {U2_IP}; setenv serverip {host}; ping {host}")
+            # US48_U2_ETH=ethernet@8040000: TFTP over SFP+ 2 (unit 1 xe1) when ge1 (default) has no link (#197)
+            eth = os.environ.get("US48_U2_ETH")
+            s.send_line((f"setenv ethact {eth}; " if eth else "") + f"setenv ipaddr {U2_IP}; setenv serverip {host}; ping {host}")
             for attempt in (1, 2):  # first ping after a cold start dies in the sw1 STP forwarding delay ("not alive", seen 2026-11-15)
                 try:
                     hit = s.expect([b"is alive", b"not alive"], U2_PING_S, "uboot-2 ping before tftp")
