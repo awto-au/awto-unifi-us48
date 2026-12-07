@@ -15,7 +15,7 @@ from _cli import help_guard  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 LOG = ROOT / "tmp/logs/lx.log"
-HOST = _ipreg.ip("us48-boot")	# ip-registry us48-boot
+HOST = os.environ.get("US48_LX_HOST") or _ipreg.ip("us48-boot")	# ip-registry us48-boot; override when ge1 is down (e.g. us48-br0)
 # connect 8 s: dropbear banner took >3 s once on the debug kernel; expiry = ssh rc 255
 OPTS = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
         "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=8"]

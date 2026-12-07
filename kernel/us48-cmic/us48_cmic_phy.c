@@ -30,6 +30,10 @@ static bool phy_eee;
 module_param(phy_eee, bool, 0444);
 MODULE_PARM_DESC(phy_eee, "1 = report EEE abilities and drive the LPI feature bits; the MAC has no LPI support yet");
 
+static bool phy_apd = true;
+module_param(phy_apd, bool, 0644);
+MODULE_PARM_DESC(phy_apd, "1 (default) = auto power-down: an up port without link sleeps, wakes on line energy; applied at the next admin up (#204)");
+
 static uint phy_dbg;
 module_param(phy_dbg, uint, 0644);
 MODULE_PARM_DESC(phy_dbg, "1 = log copper PHY registers + phylib state at connect, adjust_link and every 5th poll while down");
@@ -198,12 +202,25 @@ static int us48_phy_suspend(struct phy_device *ph)
 	return us48_phy_pdn(ph, true);
 }
 
+/* APD shadow 0x0a: on = APD_EN + single-link-pulse wake (bcm-phy-lib), off = those bits clear. */
+static int us48_phy_apd(struct phy_device *ph)
+{
+	int val;
+
+	if (phy_apd)
+		return bcm_phy_enable_apd(ph, false);
+	val = bcm_phy_read_shadow(ph, BCM54XX_SHD_APD);
+	return val < 0 ? val : bcm_phy_write_shadow(ph, BCM54XX_SHD_APD, val & BCM_APD_CLR_MASK);
+}
+
 /* PDN clear + AN restart, as the bring-up value 0x1340 did (#133). */
 static int us48_phy_resume(struct phy_device *ph)
 {
 	int ret = us48_phy_pdn(ph, false);
 
 	us48_phy_dump(ph, "resume");
+	if (!ret)
+		ret = us48_phy_apd(ph);
 	if (!ret && ph->autoneg == AUTONEG_ENABLE)
 		ret = genphy_restart_aneg(ph);
 	return ret < 0 ? ret : 0;
