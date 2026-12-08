@@ -179,18 +179,26 @@ def cmd_console_status(_extra: list[str]) -> int:
     return 0 if st == "running" else 1
 
 
-@command("type a line into the console and print the reply", args='"text" [cap_s]', kind="action")
+@command("type a line into the console and print the reply", args='"text" [cap_s] [until]', kind="action")
 def cmd_send(extra: list[str]) -> int:
     if not extra:
-        log('usage: send "text" [cap_s]', "ERROR")
+        log('usage: send "text" [cap_s] [until]', "ERROR")
         return 2
     cap = float(extra[1]) if len(extra) > 1 else 10.0
+    until = extra[2].encode() if len(extra) > 2 else None
     if not _ensure_console():
         return 1
     with console.Session() as s:
         s.send_line(extra[0])
-        # Reply idle gap 0.5 s: shell/U-Boot answer in ms; slow commands (i2cdetect) pause between rows.
-        out = s.read_idle(0.5, cap)
+        if until:  # silent slow commands (uboot ping/tftp): wait for this text, cap_s = the caller's bound
+            t0, out = time.monotonic(), b""
+            while until not in out and time.monotonic() - t0 < cap:
+                out += s.read_idle(0.5, cap - (time.monotonic() - t0))
+            if until not in out:
+                log(f"send: {until!r} not seen in {cap:.1f} s", "ERROR")
+        else:
+            # Reply idle gap 0.5 s: shell/U-Boot answer in ms; slow commands (i2cdetect) pause between rows.
+            out = s.read_idle(0.5, cap)
     sys.stdout.write(out.decode(errors="replace") + "\n")
     return 0 if out else 1
 

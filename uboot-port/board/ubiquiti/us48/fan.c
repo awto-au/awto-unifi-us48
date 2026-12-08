@@ -57,10 +57,11 @@ static int fan_frame(int group, u8 level, struct us48_fan_rb *rb)
 	u32 boot = readl(unit0.base + BSPI_MAST_N_BOOT);
 	int i, n;
 
-	writel(group, g1 + 4);			/* B */
-	writel(1, g1 + 8);
-	writel(1, g0 + 4);			/* A */
-	writel(1, g0 + 8);
+	/* GP0 only: GP2/GP3 are the SFP TX disables (us48_cmic_eth drives them) */
+	clrsetbits_le32(g1 + 4, 1, group & 1);	/* B */
+	setbits_le32(g1 + 8, 1);
+	setbits_le32(g0 + 4, 1);		/* A */
+	setbits_le32(g0 + 8, 1);
 	writel(1, unit0.base + BSPI_MAST_N_BOOT);	/* MSPI owns the bus */
 	writel(0x8d, m);			/* mode 3, SPBR 8 */
 	writel(0x83, m + 4);

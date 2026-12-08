@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0+
 /*
  * US-48 second stage, polled. Two DM_ETH drivers over the shared core (lib/bcm-cmic/bcm_cmic_hr2.c):
- * - us48_cmic_eth: BCM53346 (unit 1, PCIe) xe1 = front 50 = logical port 27 (needs stock's TSC state).
+ * - us48_cmic_eth: BCM53346 (unit 1, PCIe) "xe1" = SFP+ 1 = front 49 = logical port 26, TSC lane 0 (hwdb ports.toml).
  * - us48_cmic_ge: BCM53344 (unit 0, AXI) ge1 = front 1 = logical port 2, GPORT0 lane 7, GPHY 9.
  * Select with `setenv ethact <node name>`; ge1 is probed first and is the default. M3 in docs/uboot-second-stage.md.
  */
@@ -24,6 +24,10 @@ bool us48_pcie_up(void);
 #define EP_BAR0			0x08000000	/* board pcie.c: unit 1 BAR0 (PAXB regs at +0x2000 + off) */
 #define EP_PAXB(off)		((void __iomem *)(EP_BAR0 + (off)))
 #define BCM_HR2_INIT_U1		0x1f
+/* Unit 1 CMIC GP pins: SFP+ 1 TX disable = pin 2, active high (docs/board.md "SFP"); undriven = module pull-up = laser off */
+#define CMIC_GP_DATA_OUT	0x2004
+#define CMIC_GP_OUT_EN		0x2008
+#define SFP49_TX_DISABLE	BIT(2)
 
 /* Low RAM only: the chip's inbound window ends at 0x08000000, relocated U-Boot is far above. */
 #define DMA_REGION	0x03000000
@@ -170,6 +174,10 @@ static int us48_eth_start(struct udevice *dev)
 		bcm_hr2_u1_cold_init(&p->unit, env_get_hex("us48_u1_init_mask", BCM_HR2_INIT_U1), &ops, &errs);
 		if (ops)
 			printf("us48-xe1: cold init %d ops, %d failed\n", ops, errs);
+	}
+	if (!p->ge) {
+		clrbits_le32(p->unit.base + CMIC_GP_DATA_OUT, SFP49_TX_DISABLE);
+		setbits_le32(p->unit.base + CMIC_GP_OUT_EN, SFP49_TX_DISABLE);
 	}
 	bcm_hr2_dma_init(&p->unit);
 	if (!p->up && p->ge) {
