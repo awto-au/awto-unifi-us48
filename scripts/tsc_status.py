@@ -22,6 +22,11 @@ PORTS = {1: (2, 0), 2: (4, 2)}   # SFP+ N -> (MIIM A, lane)
 # (name, addr32 as in 13.2: devad<<16 | reg, copies 0 = per lane AER, copies 1 = core AER 0), bit/mask description
 CHECKS = [
     ("ANAPLL_STATUS (PLLSEQPASS b11, LOSTPLLLOCK b6)", 0x9010, False),
+    ("RESET (per-lane RX/TX analog reset)", 0x9001, False),
+    ("POWER (per-lane RX/TX power down)", 0x9002, False),
+    ("RX_X4_PMA_CONTROL_0 lane (RSTB_LANE b0)", 0xC137, True),
+    ("TX_X4_CREDIT0 lane (CREDITENABLE b14)", 0xC100, True),
+    ("TX_X4_ENCODE_STATUS_0 lane (0 = encoder never ran)", 0xC120, True),
     ("uC CRC (nonzero = ucode ran)", 0xF015, False),
     ("uC VERSION", 0xF010, False),
     ("DOWNLOAD_STATUS (INIT_DONE b15)", 0xFFC5, False),
