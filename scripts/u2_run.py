@@ -5,7 +5,7 @@ Usage: u2_run.py [--no-cycle | --reboot] [--stay] "cmd" ["cmd" ...]   (reply per
   --reboot  type `reboot` into the Linux shell on the console instead of cycling the relay (the relay no longer powers the board, 2026-12-06)
 Spaces every 20 ms from the awto-uboot banner until the prompt (same rule as dev.py _listen).
 """
-import _ipreg  # noqa: E402
+import os
 import subprocess
 import sys
 import time
@@ -15,7 +15,8 @@ import console
 from _cli import help_guard  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-RELAY = ["/mnt/2tb/git/awto-terminal/.venv/bin/python3", str(ROOT / "scripts/relay_native.py"), _ipreg.ip("so-th-1-relay")]
+_RELAY_HOST = os.environ.get("US48_RELAY", "")  # none wired to the US-48 (#210)
+RELAY = ["/mnt/2tb/git/awto-terminal/.venv/bin/python3", str(ROOT / "scripts/relay_native.py"), _RELAY_HOST] if _RELAY_HOST else []
 # banner -> prompt measured ~1.0 s (docs/autochain.md); 15 s = cold start incl. uboot-1 + DDR; expiry = report tail
 WINDOW_S = 15.0
 # Linux `reboot` shutdown before the reset: ~1-2 s (scripts/warm_reboot_test.py BANNER_S); 2.5 s = 1.25x 2 s, added to WINDOW_S
@@ -37,6 +38,8 @@ def catch_window(s: console.Session, cycle: bool = True, reboot: str = "") -> bo
         s.buf = s.read_idle(0.3, 2.0)
         return True
     else:
+        if not RELAY:
+            raise SystemExit("no relay powers the US-48 (#210): use --reboot, or power-cycle by hand then --no-cycle")
         subprocess.run(RELAY + ["off"], check=True, capture_output=True)
         s.buf = b""
         subprocess.run(RELAY + ["on"], check=True, capture_output=True)

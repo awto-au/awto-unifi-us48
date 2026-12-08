@@ -434,15 +434,13 @@ def _serial_reboot(s: console.Session) -> bool:
 
 
 # Remote power for the US-48: an ESPHome relay in the mains feed, switch entity "relay" (ON = board powered), the
-# same REST API as awto-tl-st1008f/scripts/switch_power.py. Set US48_RELAY=<host[:port]> (house registry name
-# us48-relay once installed). No relay installed yet: without the variable the commands say so and callers fall
-# back to asking for a manual power-cycle.
-# Off -> on gap 30 s (Dan 2026-12-08): a 5-8 s gap left the board dead (no console) after two cycles; the 500 W PSU
-# needs its bulk caps fully discharged. Relay POST/GET is a LAN call answered in ms: 5 s.
+# same REST API as awto-tl-st1008f/scripts/switch_power.py. Set US48_RELAY=<host[:port]>.
+# No relay is wired to the US-48 (Dan 2026-12-09, #210; so-th-1 is not it): unset = manual power-cycle.
+# Off -> on gap 30 s (Dan 2026-12-08). Relay POST/GET is a LAN call answered in ms: 5 s.
 RELAY_GAP_S = 30.0
 RELAY_HTTP_S = 5
 RELAY_PY = "/mnt/2tb/git/awto-terminal/.venv/bin/python3"  # has aioesphomeapi
-RELAY_DEFAULT = _ipreg.ip("so-th-1-relay")  # so-th-1 Sonoff TH, US-48 mains; reserved in awto-dan ip-registry (mDNS unreliable)
+RELAY_DEFAULT = ""
 
 
 RELAY_TRIES = 3	# #111: one relay_native call timed out once (TimeoutError) and left the board off
