@@ -21,8 +21,8 @@ ROOT = Path(__file__).resolve().parent.parent
 LOG = ROOT / "tmp/logs/cmic_swap.log"
 MGMT = "192.168.25.210"
 TIO_TAIL = ROOT / "tmp/logs/tio-us48.log"
-# Board side = boot's S04..S08 (insmod 8.4 s -> bridge 31.2 s in the 2026-12-08 boot log, ~23 s); 1.25x. Expiry = no marker.
-SWAP_S = 29.0
+# Board side: swaps measured 24.1, 24.1, ~29 s (2026-12-09, tmp/logs/cmic_swap.log); 1.25x 29 s. Expiry = no marker.
+SWAP_S = 36.0
 # br0 ports forward after STP forward delay 4 s x2 (S06) + link-up; 1.25x of 10 s. Expiry = ping failed, console still works.
 PING_S = 12.5
 
@@ -64,7 +64,7 @@ def main() -> int:
     with console.Session() as s:
         s.send_line(cmd)
         try:
-            s.expect([b"SWAP_DONE\r\n"], SWAP_S, "swap marker")
+            s.expect([b"SWAP_DONE"], SWAP_S, "swap marker")  # kmsg can land before its CRLF
         except console.Timeout as e:
             log(f"no SWAP_DONE: {e}")
             return 1
