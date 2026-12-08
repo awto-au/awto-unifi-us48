@@ -437,10 +437,9 @@ def _serial_reboot(s: console.Session) -> bool:
 # same REST API as awto-tl-st1008f/scripts/switch_power.py. Set US48_RELAY=<host[:port]> (house registry name
 # us48-relay once installed). No relay installed yet: without the variable the commands say so and callers fall
 # back to asking for a manual power-cycle.
-# Off -> on gap 5 s: the 500 W PSU bulk capacitors and the chip rails must fully discharge for the stuck states
-# this recovers (flash left in 4-byte mode, wedged PCIe); the ST1008F relay uses 1 s for a much smaller supply (I).
-# Relay POST/GET is a LAN call answered in ms: 5 s.
-RELAY_GAP_S = 5.0
+# Off -> on gap 30 s (Dan 2026-12-08): a 5-8 s gap left the board dead (no console) after two cycles; the 500 W PSU
+# needs its bulk caps fully discharged. Relay POST/GET is a LAN call answered in ms: 5 s.
+RELAY_GAP_S = 30.0
 RELAY_HTTP_S = 5
 RELAY_PY = "/mnt/2tb/git/awto-terminal/.venv/bin/python3"  # has aioesphomeapi
 RELAY_DEFAULT = _ipreg.ip("so-th-1-relay")  # so-th-1 Sonoff TH, US-48 mains; reserved in awto-dan ip-registry (mDNS unreliable)
