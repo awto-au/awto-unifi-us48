@@ -373,6 +373,8 @@ def main() -> int:
     ap.add_argument("--stock-no-u1", action="store_true",
                     help="with --stock: no unit 1 access before us48stock (no PCIe/PERST#, no CMIC probe, no fan frames); out tmp/uboot/us48-uboot-stock-nou1.bin")
     ap.add_argument("--cpu-mhz", type=int, help="RAM-boot variant: CONFIG_US48_CPU_MHZ=N + CPU_REENTRY, out tmp/uboot/us48-uboot-cpuN.bin (docs/cpu-sweep.md)")
+    ap.add_argument("--axi-mhz", type=int, choices=(400,),
+                    help="with --cpu-mhz: CONFIG_US48_AXI_MHZ (GENPLL ch3 from SRAM, APB 100), out ...-cpuN-axi400.bin (#17)")
     a = ap.parse_args()
     global BUILD, OUT, TREE, DEFCONFIG, LOADADDR, A2
     if a.tree:
@@ -392,6 +394,14 @@ def main() -> int:
         OUT = OUTDIR / f"us48-uboot-cpu{a.cpu_mhz}.bin"
         CFG_OPTS.append(["--set-val", "US48_CPU_MHZ", str(a.cpu_mhz)])
         CFG_OPTS.append(["--enable", "US48_CPU_REENTRY"])
+    if a.axi_mhz:
+        if not a.cpu_mhz:
+            sys.exit("--axi-mhz needs --cpu-mhz (RAM-boot variant chained from the flashed awto-uboot)")
+        BUILD = ROOT / f"tmp/uboot-build-cpu{a.cpu_mhz}-axi{a.axi_mhz}"
+        OUT = OUTDIR / f"us48-uboot-cpu{a.cpu_mhz}-axi{a.axi_mhz}.bin"
+        CFG_OPTS.append(["--set-val", "US48_AXI_MHZ", str(a.axi_mhz)])
+        CFG_OPTS.append(["--enable", "US48_SRAM_CLK"])
+        CFG_OPTS.append(["--enable", "US48_SRAM_CLK_GENPLL"])
     LOG.parent.mkdir(parents=True, exist_ok=True)
     ensure_tree(a.store)
     if a.save_patches:

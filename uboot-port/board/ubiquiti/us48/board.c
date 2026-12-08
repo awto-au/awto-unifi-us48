@@ -7,6 +7,7 @@
 #include <clk-uclass.h>
 #include <dm.h>
 #include <fdtdec.h>
+#include <linux/libfdt.h>
 #include <cpu_func.h>
 #include <command.h>
 #include <init.h>
@@ -143,11 +144,31 @@ out:
 	return ret;
 }
 
+static int us48_axi_status __section(".data") = 0;
+
+/*
+ * AXI 400 / APB 100 (docs/clocks.md E5, #17): GENPLL ch3 mdiv from SRAM, then the APB rate in this image's DT
+ * (still pre-reloc, blob in RAM) so serial and SP805 probe at the new rate. Same-size in-place edits only.
+ */
+static int __maybe_unused us48_axi_switch(int mhz)
+{
+	void *fdt = (void *)gd->fdt_blob;
+	int ret = us48_sram_clk_axi(2000 / mhz, 0);
+
+	if (ret)
+		return ret;
+	ret = fdt_setprop_inplace_u32(fdt, fdt_path_offset(fdt, "/clocks/clock-apb"), "clock-frequency", mhz * 250000);
+	return ret ?: fdt_setprop_inplace_u32(fdt, fdt_path_offset(fdt, "/axi@18000000/serial@400"), "clock-frequency",
+					      mhz * 250000);
+}
+
 /* Before timer_init: the global timer reads its rate from periph_clk (below) once at probe */
 int board_early_init_f(void)
 {
 	int mhz = CONFIG_US48_CPU_MHZ;
 
+	if (CONFIG_US48_AXI_MHZ != 200)
+		us48_axi_status = us48_axi_switch(CONFIG_US48_AXI_MHZ) ?: 2;
 	if (mhz == 400 || mhz == 100) {	/* 400 = unit 0 as entered, 100 = unit 1 power-on rate: no change */
 		us48_cpu_status = 1;
 		return 0;
@@ -186,6 +207,9 @@ int board_init(void)
 	       us48_cpu_status, hz / 1000000, hz / 2000000);
 	if (us48_cpu_status < 0)
 		printf("cpu: switch refused/failed (%d), staying at 400\n", us48_cpu_status);
+	if (CONFIG_US48_AXI_MHZ != 200)
+		printf("axi: US48_AXI_MHZ=%d status=%d GENPLL_CTRL2 %08x (ch3 mdiv %u)\n", CONFIG_US48_AXI_MHZ,
+		       us48_axi_status, readl(GENPLL_CTRL2), (readl(GENPLL_CTRL2) >> 8) & 0xff);
 	if (IS_ENABLED(CONFIG_US48_PCIE) && !IS_ENABLED(CONFIG_US48_STOCK_NO_U1))
 		us48_pcie_init();	/* unit 1 link first: fan group 0/1 and the eth probe need it (#76) */
 	if (IS_ENABLED(CONFIG_US48_FAN))

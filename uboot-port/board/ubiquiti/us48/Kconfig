@@ -58,6 +58,14 @@ config US48_CPU_MHZ
 	  Above 1200 (VCO 2400) no Broadcom table row exists: docs/clock-audit.md.
 	  Refuses and stays at 400 if the E0 gate fails. Other values: build error.
 
+config US48_AXI_MHZ
+	int "AXI clock set at early init: 200 (as entered) or 400 (APB 100; RAM-boot variants only)"
+	default 200
+	range 200 400
+	help
+	  400 = GENPLL ch3 mdiv 5 from SRAM (needs US48_SRAM_CLK_GENPLL); the image's DT APB/UART rate follows.
+	  Linux needs a DT with apb 100 MHz too (scripts/image_apb.py). docs/clocks.md E5, #17.
+
 config US48_CPU_REENTRY
 	bool "Entered with the A9 already switched up (RAM-boot variants chained from a fast awto-uboot)"
 	default n
