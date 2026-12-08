@@ -1894,6 +1894,7 @@ EXPORT_SYMBOL_GPL(us48_probe_common);
 
 void us48_quiesce(struct us48_cmic *u)
 {
+	u32 link[2];
 	int i;
 
 	schan_unit_set(u, false);
@@ -1905,6 +1906,10 @@ void us48_quiesce(struct us48_cmic *u)
 	dma_stop_all(u);
 	for (i = 0; i < u->nports; i++)
 		port_tab_set(u, u->cfgs[i].lport, 1, false);
+	/* Link bitmap = CPU only: no hardware forwarding without our STP (warm-reboot loop, #212); awto-uboot re-adds its port */
+	link[0] = BIT(0);
+	link[1] = 0;
+	sbus(u, 0x0d, BLK_IPIPE, EPC_LINK_BMAP_64, link, 2);
 }
 EXPORT_SYMBOL_GPL(us48_quiesce);
 
@@ -1988,10 +1993,20 @@ static void us48_cmic_plat_remove(struct platform_device *pdev)
 	us48_remove_common(u);
 }
 
+/* Reboot: same quiesce as unit 1 (us48_xe_shutdown), so the next boot stage inherits no forwarding ports (#212). */
+static void us48_cmic_plat_shutdown(struct platform_device *pdev)
+{
+	struct us48_cmic *u = platform_get_drvdata(pdev);
+
+	if (u)
+		us48_quiesce(u);
+}
+
 static struct platform_driver us48_cmic_plat_driver = {
 	.driver		= { .name = "us48_cmic_u0" },
 	.probe		= us48_cmic_plat_probe,
 	.remove		= us48_cmic_plat_remove,
+	.shutdown	= us48_cmic_plat_shutdown,
 };
 
 /*

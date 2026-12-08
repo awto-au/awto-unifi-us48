@@ -62,6 +62,16 @@ def main() -> int:
         return 2
     t0 = time.monotonic()
     with console.Session() as s:
+        # Both copies must exist before anything is unloaded: a failed copy + rmmod = no ge1 = wdt-guard reboot (#208)
+        s.send_line('ls /tmp/us48_cmic.ko /tmp/us48_cmic_xe.ko >/dev/null && echo KO_""PRESENT || echo KO_""MISSING')
+        try:
+            hit = s.expect([b"KO_PRESENT", b"KO_MISSING"], 2.5, "module copy check")  # shell answers in ms; console 0.3 s
+        except console.Timeout as e:
+            log(f"module copy check: {e}")
+            return 1
+        if hit != b"KO_PRESENT":
+            log("/tmp/us48_cmic.ko or /tmp/us48_cmic_xe.ko missing on the board: nothing unloaded")
+            return 1
         s.send_line(cmd)
         try:
             s.expect([b"SWAP_DONE"], SWAP_S, "swap marker")  # kmsg can land before its CRLF
