@@ -19,8 +19,8 @@ _RELAY_HOST = os.environ.get("US48_RELAY", "")  # none wired to the US-48 (#210)
 RELAY = ["/mnt/2tb/git/awto-terminal/.venv/bin/python3", str(ROOT / "scripts/relay_native.py"), _RELAY_HOST] if _RELAY_HOST else []
 # banner -> prompt measured ~1.0 s (docs/autochain.md); 15 s = cold start incl. uboot-1 + DDR; expiry = report tail
 WINDOW_S = 15.0
-# Linux `reboot` shutdown before the reset: ~1-2 s (scripts/warm_reboot_test.py BANNER_S); 2.5 s = 1.25x 2 s, added to WINDOW_S
-REBOOT_SHUTDOWN_S = 2.5
+# `reboot` -> uboot-1 banner: 30.0 s measured from stock (dev.log 2026-12-08T10:31:53, #210); 1.25x, added to WINDOW_S
+REBOOT_SHUTDOWN_S = 37.5
 # one command: reply ends at the prompt; 20 s cap (8 MiB crc32 uncached ~ few s), expiry = return what came
 CMD_CAP_S = 20.0
 LOG = ROOT / "tmp/logs/u2_run.log"
