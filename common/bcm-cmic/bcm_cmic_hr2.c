@@ -181,7 +181,13 @@ static int tsc_wr(struct bcm_cmic_unit *u, u32 reg, u16 val)
 	return 0;
 }
 
-/* Undo stock's port disable on xe1 (front 50): verified order, driver-internals 13.5. */
+/* TX_X4_CREDIT0 0 then CREDITENABLE | 0x21 (driver-internals 13.7); Linux us48_cmic tx_credit_cycle. */
+static int tx_credit_cycle(struct bcm_cmic_unit *u)
+{
+	return tsc_wr(u, 0xffde, XE1_LANE) ?: tsc_wr(u, 0xc100, 0x0000) ?: tsc_wr(u, 0xc100, 0x4021);
+}
+
+/* Undo stock's port disable on "xe1" (SFP+ 1, front 49, lane 0): verified order, driver-internals 13.5. */
 static int xe1_enable(struct bcm_cmic_unit *u)
 {
 	static const u16 seq[][2] = {
@@ -196,9 +202,9 @@ static int xe1_enable(struct bcm_cmic_unit *u)
 	u32 v[2];
 	int i, ret;
 
-	/* Only from stock's parked state: re-crediting a running port is not known safe. */
+	/* MAC already on (warm, left by Linux/stock): only re-arm the TX credits, else the far end gets CRC errors (13.7, #17) */
 	if (!bcm_cmic_reg_read(u, BLK_XLPORT, 0x60000 | XE1_LANE, v, 2, NULL) && (v[0] & 0x43) == 0x03)
-		return 0;
+		return tx_credit_cycle(u);
 	for (i = 0; i < ARRAY_SIZE(seq); i++) {
 		ret = tsc_wr(u, seq[i][0], seq[i][1]);
 		if (ret)
@@ -214,7 +220,7 @@ static int xe1_enable(struct bcm_cmic_unit *u)
 	bcm_cmic_reg_write(u, BLK_XLPORT, 0x60c00 | XE1_LANE, v, 2);
 	v[0] = 0;
 	bcm_cmic_reg_write(u, BLK_XLPORT, 0x60c00 | XE1_LANE, v, 2);
-	return 0;
+	return tx_credit_cycle(u);	/* after the MAC is up: TX encoder otherwise never runs (13.7) */
 }
 
 int bcm_hr2_xe1_bringup(struct bcm_cmic_unit *u, int cml)
