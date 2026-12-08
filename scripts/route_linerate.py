@@ -5,7 +5,7 @@ Path: Selwyn macvlan on enp8s0 in netns `rla` (10.99.1.1) -> sw1 -> xe50 (10.99.
 - Cases: route, nat (nft masquerade out xe50), each without and with the nft software flowtable (-ft), and with the
   flowtable `flags offload` feeding the us48_cmic zero-copy fast path (-zc: `zc=1` for the case, 0 after; #208).
 - Both ends are macvlans in netns: the host firewall drops 5201 from a routed subnet, and a moved physical NIC takes up to 90 s to come back after `netns del`; iperf3 client in `rl`, server in `rla`, both directions (-R), board CPU busy % and die temps per run.
-- Board changes undone after the run: test addresses, nft table `rl`, ip_forward back to its old value, ge4 down.
+- Board changes undone after the run: test addresses, nft table `rl`, ip_forward, ge4/xe50 back into br0 (or ge4 down).
 Usage: scripts/route_linerate.py [--secs 10] [--only route,nat,route-ft,nat-ft,route-zc,nat-zc]. Log: tmp/logs/route_linerate.log
 """
 import argparse
@@ -28,8 +28,12 @@ def repo_root() -> Path:
 
 ROOT = repo_root()
 LOG = ROOT / "tmp/logs/route_linerate.log"
-NS, NSA, HOST_NIC, UPLINK_NIC = "rl", "rla", "enp6s0", "enp8s0"   # enp6s0 <-> front 4: awto-dan docs/lab/lab.toml
+NS, NSA = "rl", "rla"
+# lab.toml names (enp6s0 <-> front 4, enp8s0 = mlx4 on sw1 lan5); names shift with Selwyn's kernel: env overrides
+HOST_NIC = os.environ.get("US48_HOST_NIC", "enp6s0")
+UPLINK_NIC = os.environ.get("US48_UPLINK_NIC", "enp8s0")
 PORT = "ge4"
+MGMT = "192.168.25.210"   # ip-registry us48-br0
 H_A, B_A, B_B, H_B = "10.99.1.1", "10.99.1.254", "10.99.2.254", "10.99.2.2"   # test subnets, not house LAN
 BOARD_CMD_S = 15        # one board command: busybox/nft/modprobe < 1 s; ssh setup ~1 s
 DIE = "cat /sys/class/thermal/thermal_zone*/temp"
@@ -96,6 +100,11 @@ def main() -> int:
         ap.error(f"unknown case {bad}; known {CASES}")
     fwd_old = board("cat /proc/sys/net/ipv4/ip_forward").strip()
     log(f"setup: board xe50 +{B_A}, {PORT} {B_B}, ip_forward was {fwd_old}; host {HOST_NIC} -> netns {NS}")
+    # Default bridge (S06) holds ge4 + xe50: take them out for routing; mgmt .210 moves to xe50 for the run (ssh path)
+    bridged = board(f"[ -e /sys/class/net/{PORT}/master ] && echo y; true").strip() == "y"
+    if bridged:
+        board(f"brctl delif br0 {PORT}; brctl delif br0 xe50; ip addr add {MGMT}/24 dev xe50; "
+              f"ip route replace 192.168.25.0/24 dev xe50 table 210", check=False)
     board(f"for m in {MODULES}; do modprobe $m; done; ip addr add {B_A}/24 dev xe50; "
           f"ip link set {PORT} up; ip addr add {B_B}/24 dev {PORT}; echo 1 > /proc/sys/net/ipv4/ip_forward")
     try:
@@ -151,7 +160,9 @@ def main() -> int:
                 sh(["sudo", "kill", "-9"] + pids, check=False)
             sh(["sudo", "ip", "netns", "del", ns], check=False)
         board(f"nft delete table inet rl 2>/dev/null; echo 0 > {ZC}; echo {fwd_old} > /proc/sys/net/ipv4/ip_forward; "
-              f"ip addr del {B_A}/24 dev xe50; ip addr del {B_B}/24 dev {PORT}; ip link set {PORT} down", check=False)
+              f"ip addr del {B_A}/24 dev xe50; ip addr del {B_B}/24 dev {PORT}" +
+              (f"; brctl addif br0 {PORT}; brctl addif br0 xe50; ip route replace 192.168.25.0/24 dev br0 table 210; "
+               f"ip addr del {MGMT}/24 dev xe50" if bridged else f"; ip link set {PORT} down"), check=False)
         log("teardown done")
     return 0
 
