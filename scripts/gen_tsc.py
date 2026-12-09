@@ -4,7 +4,7 @@
 Usage: scripts/gen_tsc.py [--src DIR]
 - Source: Broadcom/OpenMDK phy/PKG/chip/bcmi_tsc_xgxs/ (default /vendors/broadcom/openmdk/db9c67869680, tag 2.10.9).
 - Writes hwdb/firmware/us48-tsc.bin (bcmi_tsc_xgxs_ucode.c tsc_ucode_bin, loaded via request_firmware) and
-  kernel/us48-cmic/us48_tsc_init.h (stage 0 / stage 2 of bcmi_tsc_xgxs_drv.c as register steps: 1-lane SFI, 4x1 mode).
+  common/bcm-cmic/bcm_cmic_tsc_init.h (stage 0 / stage 2 of bcmi_tsc_xgxs_drv.c as register steps: 1-lane SFI, 4x1 mode).
 - Register address + field shift/mask are read from bcmi_tsc_xgxs_defs.h; the step order and values are _tsc_init_stage_0/2.
 - Log: tmp/logs/gen_tsc.log
 """
@@ -18,7 +18,7 @@ LOG = ROOT / "tmp/logs/gen_tsc.log"
 SRC = Path("/vendors/broadcom/openmdk/db9c67869680")
 PHY = "phy/PKG/chip/bcmi_tsc_xgxs"
 FW_OUT = ROOT / "hwdb/firmware/us48-tsc.bin"
-HDR_OUT = ROOT / "kernel/us48-cmic/us48_tsc_init.h"
+HDR_OUT = ROOT / "common/bcm-cmic/bcm_cmic_tsc_init.h"  # Linux us48_tsc_fw.c + awto-uboot bcm_cmic_hr2_tsc.c
 
 # step kinds: (kind, reg, fields) ; kind W = RMW of listed fields, F = full write (CLR + fields)
 # lane scope from the register address (copies bits): 0 per lane, 1 shared, 2 per lane pair.

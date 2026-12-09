@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * TSC SerDes bring-up of unit 1 (xe49/xe50, TSC0 lanes 0 and 2, 1-lane SFI) over MIIM bus 1: stage 0, microcode
- * download, stage 1 check, stage 2. Steps = OpenMDK bcmi_tsc_xgxs_drv.c via us48_tsc_init.h (scripts/gen_tsc.py).
+ * download, stage 1 check, stage 2. Steps = OpenMDK bcmi_tsc_xgxs_drv.c via bcm_cmic_tsc.h (scripts/gen_tsc.py).
  * Microcode = request_firmware("us48-tsc.bin"). docs/driver-internals.md 9.
  */
 #include <linux/bitfield.h>
@@ -14,15 +14,7 @@
 #include "us48_cmic.h"
 #include "us48_hwdb.h"
 
-enum { TSC_RMW, TSC_DELAY, TSC_LANE_RESET, TSC_UC_RX, TSC_FW, TSC_PLL, TSC_CRC, TSC_UC_CMD };
-enum { TSC_LANE, TSC_SHARED, TSC_PAIR, TSC_ALL };
-struct tsc_step {
-	u8 op, scope;
-	u16 reg, mask, val;
-	u8 devad;
-};
-
-#include "us48_tsc_init.h"
+#include "bcm_cmic_tsc.h"
 
 #define TSC_AER			0xffde
 #define TSC_COMMAND		0xffc2

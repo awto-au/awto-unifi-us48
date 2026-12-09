@@ -177,6 +177,8 @@ int bcm_hr2_u0_replay(struct bcm_cmic_unit *u, unsigned int mask, unsigned int f
 size_t bcm_hr2_u0_replay_entries(void);
 /* Unit 1 (generated from the stock unit-1 trace): cold init = CMIC ring map/timeout/MIIM rate + the filtered write list. */
 int bcm_hr2_u1_cold_init(struct bcm_cmic_unit *u, unsigned int mask, int *ops, int *errs);
+/* Unit 1 TSC0 xe49/xe50 10G SFI bring-up after a chip reset (bcm_cmic_hr2_tsc.c): fw = microcode image (us48-tsc.bin). */
+int bcm_hr2_u1_tsc_init(struct bcm_cmic_unit *u, const u8 *fw, size_t len);
 int bcm_hr2_u1_replay(struct bcm_cmic_unit *u, unsigned int mask, unsigned int first, unsigned int last, int *ops, int *errs);
 size_t bcm_hr2_u1_replay_entries(void);
 /* Cold init flag: run the full init even if the SBUS ring map is already set (Linux modules: every load). */

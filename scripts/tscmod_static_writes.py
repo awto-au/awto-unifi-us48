@@ -5,7 +5,7 @@ Usage: scripts/tscmod_static_writes.py [--c tmp/ghidra/out/switchdrvr/switchdrvr
 - Source: Ghidra decompile of switchdrvr (private, not committed). Helpers: FUN_0119e954 = TSC write, FUN_0119ea50 = TSC modify
   (reg, val, mask), FUN_0119e774 = read. Only calls with a constant register are listed; source order, not runtime order.
 - Names: TSC_REG_* macros in /vendors/broadcom/openbcm/sdk-6.5.16-tscmod/tscmod_include_tscmod.h (reg -> macro name).
-- Diff: registers touched by stock but never named (4-digit hex) in kernel/us48-cmic/us48_tsc_init.h, us48_cmic_core.c, us48_cmic_xe_main.c, us48_tsc_fw.c.
+- Diff: registers touched by stock but never named (4-digit hex) in common/bcm-cmic/bcm_cmic_tsc_init.h, kernel/us48-cmic/us48_cmic_core.c, us48_cmic_xe_main.c, us48_tsc_fw.c.
 Log: tmp/logs/tscmod_static_writes.log
 """
 import argparse
@@ -74,8 +74,9 @@ def main():
             res.setdefault((fn, fnames.get(fn, fn)), []).append(
                 (HELP[m.group(1)], reg, nm.get(reg, ""), [x if re.fullmatch(r"0x[0-9a-f]+|\d+", x) else "expr" for x in args[3:5]]))
     ours = set()
-    for f in ("us48_tsc_init.h", "us48_cmic_core.c", "us48_cmic_xe_main.c", "us48_tsc_fw.c"):
-        ours |= {int(x, 16) for x in re.findall(r"\b(0x[0-9a-f]{4})\b", (ROOT / "kernel/us48-cmic" / f).read_text())}
+    for f in ("common/bcm-cmic/bcm_cmic_tsc_init.h", "kernel/us48-cmic/us48_cmic_core.c", "kernel/us48-cmic/us48_cmic_xe_main.c",
+              "kernel/us48-cmic/us48_tsc_fw.c"):
+        ours |= {int(x, 16) for x in re.findall(r"\b(0x[0-9a-f]{4})\b", (ROOT / f).read_text())}
     lines = ["# stock switchdrvr phy_tscmod register accesses with constant registers (static, source order)",
              "# op: W write, M modify (val, mask), R read; '*' = reg not in our init tables"]
     stock_wr = set()

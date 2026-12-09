@@ -16,7 +16,9 @@
 #include <cpu_func.h>
 #include <linux/sizes.h>
 #include <linux/delay.h>
+#include <lzma/LzmaTools.h>
 #include "bcm_cmic.h"
+#include "bcm_cmic_tsc_ucode.h"
 
 /* board pcie.c: unit 1 reachable (link up, BARs in place); any access to 0x08xxxxxx with a dead link hangs (#76) */
 bool us48_pcie_up(void);
@@ -154,6 +156,26 @@ void us48_net_quiesce(void)
 		us48_quiesce(us48_privs[i], true);
 }
 
+/* After a unit 1 chip reset: TSC0 + microcode for xe49/xe50 (Linux us48_tsc_init), else xe1 has no link (#213). */
+static void us48_u1_tsc(struct bcm_cmic_unit *u)
+{
+	SizeT n = BCM_TSC_UCODE_LEN;
+	u8 *fw = malloc(n);
+	ulong t0 = get_timer(0);
+	int ret;
+
+	if (!fw) {
+		printf("us48-xe1: TSC init skipped: no memory for %u B microcode\n", BCM_TSC_UCODE_LEN);
+		return;
+	}
+	ret = lzmaBuffToBuffDecompress(fw, &n, bcm_tsc_ucode_lzma, sizeof(bcm_tsc_ucode_lzma));
+	if (ret || n != BCM_TSC_UCODE_LEN)
+		printf("us48-xe1: TSC microcode unpack failed (%d, %lu B)\n", ret, (ulong)n);
+	else
+		printf("us48-xe1: TSC init %s (%lu ms)\n", bcm_hr2_u1_tsc_init(u, fw, n) ? "FAILED" : "done", get_timer(t0));
+	free(fw);
+}
+
 static int us48_eth_start(struct udevice *dev)
 {
 	struct us48_eth_priv *p = dev_get_priv(dev);
@@ -172,8 +194,10 @@ static int us48_eth_start(struct udevice *dev)
 		writel(0x1, EP_PAXB(0x2d60));
 		writel(0x1, EP_PAXB(0x2d64));
 		bcm_hr2_u1_cold_init(&p->unit, env_get_hex("us48_u1_init_mask", BCM_HR2_INIT_U1), &ops, &errs);
-		if (ops)
+		if (ops) {
 			printf("us48-xe1: cold init %d ops, %d failed\n", ops, errs);
+			us48_u1_tsc(&p->unit);
+		}
 	}
 	if (!p->ge) {
 		clrbits_le32(p->unit.base + CMIC_GP_DATA_OUT, SFP49_TX_DISABLE);
