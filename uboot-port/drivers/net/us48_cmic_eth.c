@@ -156,8 +156,28 @@ void us48_net_quiesce(void)
 		us48_quiesce(us48_privs[i], true);
 }
 
+/* SFI link after xe1 bring-up: not measured yet; 2 s first-run backstop, elapsed printed for tightening. Expiry = no RX restart. */
+#define XE1_LINK_MS	2000
+
+/* First link up after a TSC init: one RX restart (Linux us48_tsc_rx_restart, #87), else RX takes FCS errors (#213). */
+static void us48_u1_rx_restart(struct bcm_cmic_unit *u)
+{
+	ulong t0 = get_timer(0);
+	int ret;
+
+	while (!bcm_hr2_u1_tsc_link(u, BCM_HR2_XE1_LANE) && get_timer(t0) < XE1_LINK_MS)
+		mdelay(10);
+	if (!bcm_hr2_u1_tsc_link(u, BCM_HR2_XE1_LANE)) {
+		printf("us48-xe1: no PCS link %u ms after bring-up, RX restart skipped\n", XE1_LINK_MS);
+		return;
+	}
+	printf("us48-xe1: link after %lu ms\n", get_timer(t0));
+	ret = bcm_hr2_u1_tsc_rx_restart(u, BCM_HR2_XE1_LANE);
+	printf("us48-xe1: RX restart %s %d\n", ret < 0 ? "FAILED" : "locked, ms", ret);
+}
+
 /* After a unit 1 chip reset: TSC0 + microcode for xe49/xe50 (Linux us48_tsc_init), else xe1 has no link (#213). */
-static void us48_u1_tsc(struct bcm_cmic_unit *u)
+static int us48_u1_tsc(struct bcm_cmic_unit *u)
 {
 	SizeT n = BCM_TSC_UCODE_LEN;
 	u8 *fw = malloc(n);
@@ -166,20 +186,25 @@ static void us48_u1_tsc(struct bcm_cmic_unit *u)
 
 	if (!fw) {
 		printf("us48-xe1: TSC init skipped: no memory for %u B microcode\n", BCM_TSC_UCODE_LEN);
-		return;
+		return -ENOMEM;
 	}
 	ret = lzmaBuffToBuffDecompress(fw, &n, bcm_tsc_ucode_lzma, sizeof(bcm_tsc_ucode_lzma));
-	if (ret || n != BCM_TSC_UCODE_LEN)
+	if (ret || n != BCM_TSC_UCODE_LEN) {
 		printf("us48-xe1: TSC microcode unpack failed (%d, %lu B)\n", ret, (ulong)n);
-	else
-		printf("us48-xe1: TSC init %s (%lu ms)\n", bcm_hr2_u1_tsc_init(u, fw, n) ? "FAILED" : "done", get_timer(t0));
+		ret = -EIO;
+	} else {
+		ret = bcm_hr2_u1_tsc_init(u, fw, n);
+	}
 	free(fw);
+	printf("us48-xe1: TSC init %s (%lu ms)\n", ret ? "FAILED" : "done", get_timer(t0));
+	return ret;
 }
 
 static int us48_eth_start(struct udevice *dev)
 {
 	struct us48_eth_priv *p = dev_get_priv(dev);
 	struct eth_pdata *pdata = dev_get_plat(dev);
+	bool tsc = false;
 	int ret;
 
 	if (!p->ge && !us48_pcie_up()) {
@@ -196,7 +221,7 @@ static int us48_eth_start(struct udevice *dev)
 		bcm_hr2_u1_cold_init(&p->unit, env_get_hex("us48_u1_init_mask", BCM_HR2_INIT_U1), &ops, &errs);
 		if (ops) {
 			printf("us48-xe1: cold init %d ops, %d failed\n", ops, errs);
-			us48_u1_tsc(&p->unit);
+			tsc = !us48_u1_tsc(&p->unit);
 		}
 	}
 	if (!p->ge) {
@@ -221,6 +246,8 @@ static int us48_eth_start(struct udevice *dev)
 			printf("us48-%s: bring-up FAILED (%d), port not started\n", p->ge ? "ge1" : "xe1", ret);
 			return ret;
 		}
+		if (tsc)
+			us48_u1_rx_restart(&p->unit);
 		p->up = true;
 	}
 	us48_privs[p->ge ? 0 : 1] = p;

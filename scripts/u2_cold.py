@@ -48,11 +48,14 @@ def run(s: console.Session, cmd: str, budget: float = 4.0) -> str:
     s.buf = b""
     s.send_line(cmd)
     t0 = time.monotonic()
-    while not any(p in s.buf for p in dev.U2_PROMPTS):
+    echo = cmd.encode()
+    while True:	# the prompt that ends this command comes after its echo (a late prompt of the previous one may come first)
+        i = s.buf.find(echo)
+        if i >= 0 and any(p in s.buf[i + len(echo):] for p in dev.U2_PROMPTS):
+            return s.buf[i:].decode(errors="replace")
         if time.monotonic() - t0 > budget:
             return f"NO PROMPT in {budget} s: {s.buf!r}"
         s._pump(0.05)
-    return s.buf.decode(errors="replace")
 
 
 def cycle_to_prompt(s: console.Session) -> bool:

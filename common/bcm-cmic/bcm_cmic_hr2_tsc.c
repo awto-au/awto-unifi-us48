@@ -36,6 +36,7 @@
 #define PLL_LOCK_MS		200
 #define UC_READY_MS		130
 #define UC_MBOX_US		10000	/* Linux first-run bound, not measured */
+#define RX_LOCK_MS		1000	/* RX adaptation: no OM bound; Linux us48_tsc_rx_restart first-run backstop */
 #define STAGE0_LANE_MASK	0x5
 #define NLANES			4
 
@@ -264,4 +265,37 @@ int bcm_hr2_u1_tsc_init(struct bcm_cmic_unit *u, const u8 *fw, size_t len)
 		      run(u, tsc_stage3, ARRAY_SIZE(tsc_stage3), xe_lanes[i], BIT(xe_lanes[i]), fw, len);
 	}
 	return ret;
+}
+
+/* PCS link (RX_X4 PCS live status b1) of one lane. */
+bool bcm_hr2_u1_tsc_link(struct bcm_cmic_unit *u, u8 lane)
+{
+	u16 v = 0;
+
+	return !tsc_wr(u, TSC_AER, lane) && !tsc_rd(u, 0xc154, &v) && (v & BIT(1));
+}
+
+/*
+ * RX restart once after the first link up (Linux us48_tsc_rx_restart, #87): without it the DFE keeps the pre-link
+ * adaptation and xe1 RX takes FCS errors (#213). Returns ms to PMD lock + PCS link, or -ETIMEDOUT.
+ */
+int bcm_hr2_u1_tsc_rx_restart(struct bcm_cmic_unit *u, u8 lane)
+{
+	u16 ram = 0x04d0 + 0x100 * lane, pmd = 0, pcs = 0;
+	unsigned int ms;
+	int ret;
+
+	ret = rmw(u, lane, 0xc138, BIT(2) | BIT(1), 0) ?: uc_ram_wr(u, lane, ram, 0x0d00) ?:	/* uC lane stop */
+	      rmw(u, lane, 0xc137, BIT(0), 0) ?: rmw(u, lane, 0xc21e, 0, BIT(15)) ?:		/* RSTB_LANE 0, RXSEQSTART */
+	      uc_ram_wr(u, lane, ram, 0x0e00);						/* uC lane start */
+	if (ret)
+		return ret;
+	for (ms = 0; ms < RX_LOCK_MS; ms += 10) {
+		if (!tsc_wr(u, TSC_AER, lane) && !tsc_rd(u, 0xc150, &pmd) && !tsc_rd(u, 0xc154, &pcs) &&
+		    (pmd & BIT(3)) && (pcs & BIT(1)))
+			return ms;
+		mdelay(10);
+	}
+	pr_err("bcm-cmic: tsc lane %u: no RX lock in %u ms after restart (PMD %04x PCS %04x)\n", lane, RX_LOCK_MS, pmd, pcs);
+	return -ETIMEDOUT;
 }
