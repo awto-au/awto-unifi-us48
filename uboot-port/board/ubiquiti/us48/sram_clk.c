@@ -207,8 +207,8 @@ int us48_sram_clk_axi(u32 ch3_mdiv, u32 ch4_mdiv)
 	u32 n = 0, mask = 0xff << 8, val = ch3_mdiv << 8, le = 0x08;
 	u32 s0 = readl(GENPLL_CTRL0), s1 = readl(GENPLL_CTRL1), s2 = readl(GENPLL_CTRL2);
 
-	/* E5 table values only: 5 = 400, 7 = 285, 8 = 250, 10 = 200 (now), 20 = 100 MHz */
-	if (ch3_mdiv != 5 && ch3_mdiv != 7 && ch3_mdiv != 8 && ch3_mdiv != 10 && ch3_mdiv != 20)
+	/* E5 table: 5 = 400, 7 = 285, 8 = 250, 10 = 200, 20 = 100 MHz; 2 = 1000, 3 = 667, 4 = 500 are past the table (#17 probe) */
+	if (ch3_mdiv != 2 && ch3_mdiv != 3 && ch3_mdiv != 4 && ch3_mdiv != 5 && ch3_mdiv != 7 && ch3_mdiv != 8 && ch3_mdiv != 10 && ch3_mdiv != 20)
 		return -EINVAL;
 	if (ch4_mdiv) {
 		mask |= 0xff << 16;

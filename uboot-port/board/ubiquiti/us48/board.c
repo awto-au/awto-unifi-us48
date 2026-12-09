@@ -153,7 +153,7 @@ static int us48_axi_status __section(".data") = 0;
 static int __maybe_unused us48_axi_switch(int mhz)
 {
 	void *fdt = (void *)gd->fdt_blob;
-	int ret = us48_sram_clk_axi(2000 / mhz, 0);
+	int ret = us48_sram_clk_axi((2000 + mhz / 2) / mhz, 0);
 
 	if (ret)
 		return ret;

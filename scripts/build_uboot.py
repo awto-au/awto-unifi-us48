@@ -373,8 +373,8 @@ def main() -> int:
     ap.add_argument("--stock-no-u1", action="store_true",
                     help="with --stock: no unit 1 access before us48stock (no PCIe/PERST#, no CMIC probe, no fan frames); out tmp/uboot/us48-uboot-stock-nou1.bin")
     ap.add_argument("--cpu-mhz", type=int, help="RAM-boot variant: CONFIG_US48_CPU_MHZ=N + CPU_REENTRY, out tmp/uboot/us48-uboot-cpuN.bin (docs/cpu-sweep.md)")
-    ap.add_argument("--axi-mhz", type=int, choices=(400,),
-                    help="with --cpu-mhz: CONFIG_US48_AXI_MHZ (GENPLL ch3 from SRAM, APB 100), out ...-cpuN-axi400.bin (#17)")
+    ap.add_argument("--axi-mhz", type=int, choices=(400, 500, 667, 1000),
+                    help="with --cpu-mhz: CONFIG_US48_AXI_MHZ (GENPLL ch3 from SRAM, APB = AXI/4), out ...-cpuN-axiM.bin (#17)")
     a = ap.parse_args()
     global BUILD, OUT, TREE, DEFCONFIG, LOADADDR, A2
     if a.tree:
