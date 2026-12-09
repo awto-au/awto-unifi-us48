@@ -10,6 +10,7 @@ struct us48_fan_rb {
 	u32 status, endqp, tx[7], a_out, a_oe, b_out, b_oe;
 };
 
+void us48_fan_early(void);
 void us48_fan_boot(void);
 void us48_smb_init(void);
 u32 us48_smb_rx(void);

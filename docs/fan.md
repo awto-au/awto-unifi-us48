@@ -74,6 +74,7 @@ CMIC unit 0 MSPI @ AXI `0x48001500`. Captured after `swctrl fan set level N`; di
 
 - Default: quiet rule (level 0 = 50 %, no off). 100 % (level 3) is `US48_FAN_BOOT_LEVEL=3` + `us48_fan.level=3 us48_fan.quiet=0` (the 2026-11-15 default).
 - awto-uboot: Kconfig `US48_FAN_BOOT_LEVEL` (default 0, range 0..3), applied in `us48_fan_boot` before the temperature report; emergency logic unchanged.
+- Early frame (#115): `us48_fan_early` in `board_early_init_f` (before relocation, no console, no unit 1) sends the boot level with B untouched, to whichever chain B selects after reset; `us48_fan_boot` prints its result (`fan: early level ...`) and then sets both groups as before. Cuts the loud window to bootrom + uboot-1 + image load.
 - `kernel/us48-fan`: module param `level` (default 0) = floor in automatic mode (thermal governor asks 0 with no trip active, so the driver keeps max(req, level)); `quiet` default 1. Both writable at runtime. `pwm1_enable=1` manual overrides the floor.
 - Quiet rule = `US48_FAN_BOOT_LEVEL=0` + `us48_fan.level=0 us48_fan.quiet=1`:
   - level 0 (50 %, no off) at boot and on failure; sensor failure or bogus value (outside -40..150 C) stays at 0, log once per minute in Linux.

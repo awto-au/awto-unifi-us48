@@ -57,9 +57,11 @@ static int fan_frame(int group, u8 level, struct us48_fan_rb *rb)
 	u32 boot = readl(unit0.base + BSPI_MAST_N_BOOT);
 	int i, n;
 
-	/* GP0 only: GP2/GP3 are the SFP TX disables (us48_cmic_eth drives them) */
-	clrsetbits_le32(g1 + 4, 1, group & 1);	/* B */
-	setbits_le32(g1 + 8, 1);
+	/* GP0 only: GP2/GP3 are the SFP TX disables (us48_cmic_eth drives them); group < 0 = B untouched (no unit 1 yet) */
+	if (group >= 0) {
+		clrsetbits_le32(g1 + 4, 1, group & 1);	/* B */
+		setbits_le32(g1 + 8, 1);
+	}
 	setbits_le32(g0 + 4, 1);		/* A */
 	setbits_le32(g0 + 8, 1);
 	writel(1, unit0.base + BSPI_MAST_N_BOOT);	/* MSPI owns the bus */
@@ -85,8 +87,8 @@ static int fan_frame(int group, u8 level, struct us48_fan_rb *rb)
 		rb->tx[i] = readl(m + 0x40 + 8 * i);
 	rb->a_out = readl(g0 + 4);
 	rb->a_oe = readl(g0 + 8);
-	rb->b_out = readl(g1 + 4);
-	rb->b_oe = readl(g1 + 8);
+	rb->b_out = group >= 0 ? readl(g1 + 4) : 0;
+	rb->b_oe = group >= 0 ? readl(g1 + 8) : 0;
 	writel(boot, unit0.base + BSPI_MAST_N_BOOT);
 	return rb->spif ? 0 : -ETIMEDOUT;
 }
@@ -274,6 +276,17 @@ static int fan_all(u8 level)
 	return r;
 }
 
+/* .data: written in board_early_init_f, where .bss overlays .rel.dyn (u-boot.lds) */
+static struct us48_fan_rb early_rb __section(".data");
+static int early_ret __section(".data") = 1;
+
+/* Pre-relocation, no console: boot level to whichever chain B selects after reset, cuts the loud reset window (#115) */
+void us48_fan_early(void)
+{
+	if (!IS_ENABLED(CONFIG_US48_STOCK_NO_U1))
+		early_ret = fan_frame(-1, CONFIG_US48_FAN_BOOT_LEVEL, &early_rb);
+}
+
 /* Called once from board_init (console up): probe unit 1, boot level on both groups, temps, 100 % only on an emergency */
 void us48_fan_boot(void)
 {
@@ -285,6 +298,9 @@ void us48_fan_boot(void)
 		pvt_show("unit 0", &unit0, &hot);
 		return;
 	}
+	if (early_ret <= 0)
+		printf("fan: early level %d (B untouched) %s: polls %d tx %02x A out/oe %x/%x\n", CONFIG_US48_FAN_BOOT_LEVEL,
+		       early_ret ? "FAILED" : "sent", early_rb.polls, early_rb.tx[0], early_rb.a_out, early_rb.a_oe);
 	if (us48_unit1_cmic_arm()) {
 		printf("fan: probing unit 1 BAR at 0x%08x\n", CONFIG_BCM_CMIC_UNIT1_BASE);
 		unit1_ok = readl(unit1.base + RING_MAP_16_23) != 0xffffffff;

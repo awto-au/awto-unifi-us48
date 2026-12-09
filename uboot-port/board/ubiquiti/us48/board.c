@@ -171,6 +171,8 @@ int board_early_init_f(void)
 {
 	int mhz = CONFIG_US48_CPU_MHZ;
 
+	if (IS_ENABLED(CONFIG_US48_FAN))
+		us48_fan_early();
 	if (CONFIG_US48_AXI_MHZ != 200)
 		us48_axi_status = us48_axi_switch(CONFIG_US48_AXI_MHZ) ?: 2;
 	if (mhz == 400 || mhz == 100) {	/* 400 = unit 0 as entered, 100 = unit 1 power-on rate: no change */
