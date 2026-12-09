@@ -119,7 +119,7 @@ Related: #63, #69, #20, #73, [uboot.md](uboot.md), [uboot-second-stage.md](uboot
 ## Autoboot to Linux (#63, #73, 2026-11-15)
 
 - awto-uboot `CONFIG_BOOTDELAY=1`, `CONFIG_BOOTCOMMAND="us48boot"` (`uboot-port/cmd/us48boot.c`): `sf probe`, read the 64 B uImage header at `0x2e0000`, check magic + header CRC + length (<= 13 MiB - 64), read exactly header + data, `bootm` (data CRC checked). Any failure prints the reason and stays at the prompt; no fallback.
-- Flashed: uboot slot = `tmp/uboot/us48-uboot-chain.bin` (us48-41da525, crc32 incl. header `048c24ea`, 852696 B, = us48-health `ubcrc`), kernel slot = `us48-mainline-normal.bin` (2026-11-19: commit 75c82ba, read-back crc `4d0f1078`, 4661107 B, #139/#35). Env untouched.
+- Flashed: uboot slot = `tmp/uboot/us48-uboot-chain.bin` (2026-12-09: us48-f9f0e69-mod = 1f7b0a0, unit 1 chip reset on link down, 882208 B, read-back crc `39fa6da9`, `scripts/u2_flash_uboot.py`, #213); kernel slot = image `2822dbf_20261208` (us48-health `img=`). Env untouched.
 - Catching the 1 s window: `dev.py _listen` sends a space every 20 ms from the `awto-uboot 20` banner until the prompt; uboot-1's own `autoboot:  0` line is not treated as a window.
 - `autochain_boot.py --full`: relay power-cycle, timestamps every stage, host-side ping + TCP :22 probes, ends 5 s after the shell prompt (or at ssh).
 
