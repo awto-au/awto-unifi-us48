@@ -40,15 +40,15 @@ static const u32 hr2_init[] = {
 };
 
 /*
- * Unit 1: awto-uboot uses the full replay (gen_bcm_hr2_init.py --unit 1, untracked: 720 KB does not fit the flash image,
- * autochain.md, #78); Linux uses the minimum list (gen_bcm_hr2_init1_min.py, docs/init-phases-u1.md).
+ * Unit 1: minimum list (gen_bcm_hr2_init1_min.py, docs/init-phases-u1.md) in Linux and awto-uboot. The full replay
+ * (gen_bcm_hr2_init.py --unit 1, untracked, 720 KB) is a RAM-boot experiment only: too big for the flash image (#78).
  */
 static const u32 hr2_init1[] = {
 #if defined(__UBOOT__)
 #if __has_include("bcm_cmic_hr2_init1_data.h")
 #include "bcm_cmic_hr2_init1_data.h"
 #else
-	0xff000000,
+#include "bcm_cmic_hr2_init1_min_data.h"	/* unit 1 is chip-reset on every a1 reset (#213): xe1 needs a real init */
 #endif
 #else
 #include "bcm_cmic_hr2_init1_min_data.h"

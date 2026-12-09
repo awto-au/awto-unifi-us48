@@ -119,8 +119,8 @@ Related: #63, #69, #20, #73, [uboot.md](uboot.md), [uboot-second-stage.md](uboot
 ## Autoboot to Linux (#63, #73, 2026-11-15)
 
 - awto-uboot `CONFIG_BOOTDELAY=1`, `CONFIG_BOOTCOMMAND="us48boot"` (`uboot-port/cmd/us48boot.c`): `sf probe`, read the 64 B uImage header at `0x2e0000`, check magic + header CRC + length (<= 13 MiB - 64), read exactly header + data, `bootm` (data CRC checked). Any failure prints the reason and stays at the prompt; no fallback.
-- Flashed: uboot slot = `tmp/uboot/us48-uboot-chain.bin` (2026-12-09: us48-f9f0e69-mod = 1f7b0a0, unit 1 chip reset on link down, 882208 B, read-back crc `39fa6da9`, `scripts/u2_flash_uboot.py`, #213); kernel slot = image `ae72d61_20261209-181542` (us48-health `img=`; us48_pci sets the same bit, #213). Env untouched.
-- uboot TFTP over xe1 after an a1 reset: unit 1 has been chip-reset (#213), xe1 bring-up fails (schan errors on blk 5/10). Workaround until awto-uboot cold-inits unit 1: in Linux clear unit 1 `0x18012f18` (IMAP0_7 page `0x18012001`, window +0xf18) to 0, then `reboot`.
+- Flashed: uboot slot = `tmp/uboot/us48-uboot-chain.bin` (2026-12-10: us48-57d6f6b + unit 1 min init list for xe1, 949224 B, read-back crc `336cff50`, `scripts/u2_flash_uboot.py`, #213); kernel slot = image `ae72d61_20261209-181542` (us48-health `img=`; us48_pci sets the same bit, #213). Env untouched.
+- uboot TFTP over xe1 after an a1 reset: unit 1 has been chip-reset (#213). xe1 now replays the unit 1 min init (5541 ops, no schan errors), but the TSC SerDes init (Linux `us48_tsc_init`) is missing, so no link. Workaround until it is ported: in Linux clear unit 1 `0x18012f18` (IMAP0_7 page `0x18012001`, window +0xf18) to 0, then `reboot`.
 - Catching the 1 s window: `dev.py _listen` sends a space every 20 ms from the `awto-uboot 20` banner until the prompt; uboot-1's own `autoboot:  0` line is not treated as a window.
 - `autochain_boot.py --full`: relay power-cycle, timestamps every stage, host-side ping + TCP :22 probes, ends 5 s after the shell prompt (or at ssh).
 
