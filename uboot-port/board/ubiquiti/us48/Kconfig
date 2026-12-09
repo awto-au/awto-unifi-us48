@@ -59,9 +59,9 @@ config US48_CPU_MHZ
 	  Refuses and stays at 400 if the E0 gate fails. Other values: build error.
 
 config US48_AXI_MHZ
-	int "AXI clock set at early init: 200 (as entered), 400..1000 (above 667: VCO 3 x AXI; APB = AXI/4; RAM-boot only)"
+	int "AXI clock set at early init: 200 (as entered), 400..800 (above 667: VCO 4 x AXI, ch0/ch4 held; APB = AXI/4; RAM-boot only)"
 	default 200
-	range 200 1000
+	range 200 800
 	help
 	  400 = GENPLL ch3 mdiv 5 from SRAM (needs US48_SRAM_CLK_GENPLL); the image's DT APB/UART rate follows.
 	  Linux needs a DT with apb 100 MHz too (scripts/image_apb.py). docs/clocks.md E5, #17.

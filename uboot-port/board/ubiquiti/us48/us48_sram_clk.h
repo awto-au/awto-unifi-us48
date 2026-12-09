@@ -88,8 +88,8 @@ void us48_sram_clk_fail_info(u32 *idx, u32 *val);
 
 /* CPU 800 (E1) or US48_RELOCK_OK (E2 relock). Caller does the E0 gate and arms SP805. */
 int us48_sram_clk_cpu(int mhz);
-/* GENPLL ch3 (AXI) mdiv, ch4 mdiv, VCO ndiv (0 = leave). Needs CONFIG_US48_SRAM_CLK_GENPLL, else -EPERM. */
-int us48_sram_clk_axi(u32 ch3_mdiv, u32 ch4_mdiv, u32 ndiv);
+/* GENPLL ch3 (AXI) mdiv, ch4 mdiv, VCO ndiv, ch0 mdiv (0 = leave). Needs CONFIG_US48_SRAM_CLK_GENPLL, else -EPERM. */
+int us48_sram_clk_axi(u32 ch3_mdiv, u32 ch4_mdiv, u32 ndiv, u32 ch0_mdiv);
 /* DDR PLL: not implemented (no shmoo), -ENOSYS */
 int us48_sram_clk_ddrpll(u32 mhz);
 

@@ -201,7 +201,7 @@ int us48_sram_clk_ddrpll(u32 mhz)
 
 #ifdef CONFIG_US48_SRAM_CLK_GENPLL
 /* DISABLED by default. Sequence: docs/clocks.md E5 ([DL] genpll.c). ch3 = AXI, ch4 = see E5. UNTESTED. */
-int us48_sram_clk_axi(u32 ch3_mdiv, u32 ch4_mdiv, u32 ndiv)
+int us48_sram_clk_axi(u32 ch3_mdiv, u32 ch4_mdiv, u32 ndiv, u32 ch0_mdiv)
 {
 	struct us48_clk_cmd c = { .magic = US48_CLK_MAGIC };
 	u32 n = 0, mask = 0xff << 8, val = ch3_mdiv << 8, le = 0x08;
@@ -215,6 +215,8 @@ int us48_sram_clk_axi(u32 ch3_mdiv, u32 ch4_mdiv, u32 ndiv)
 		val |= ch4_mdiv << 16;
 		le = 0x18;
 	}
+	if (ch0_mdiv)		/* CTRL1 [20:13]; load-enable bit 0 (I, from vendor 0x18 = ch3 + ch4) */
+		le |= 0x01;
 	/* lock: expected <= ~100 us with FAST_LOCK (I), 4000 reads x ~0.1-0.2 us ~ 4-8x; expiry = rollback */
 #define GP_LOAD(l) \
 	op(&c, &n, US48_OP_RMW, GENPLL_CTRL3, 0x3f << 16, 0); \
@@ -222,8 +224,9 @@ int us48_sram_clk_axi(u32 ch3_mdiv, u32 ch4_mdiv, u32 ndiv)
 	op(&c, &n, US48_OP_RMW, GENPLL_CTRL3, 0, (l) << 16); \
 	op(&c, &n, US48_OP_POLL_SET, GENPLL_STATUS, 1, 4000)
 	op(&c, &n, US48_OP_RMW, GENPLL_CTRL0, 0, BIT(28));	/* FAST_LOCK */
-	if (ndiv)	/* VCO = 25 x ndiv; moves every GENPLL channel (#17 probe) */
-		op(&c, &n, US48_OP_RMW, GENPLL_CTRL1, 0x3ff, ndiv);
+	if (ndiv || ch0_mdiv)	/* VCO = 25 x ndiv moves every channel: ch0/ch4 re-divided by the caller (#17) */
+		op(&c, &n, US48_OP_RMW, GENPLL_CTRL1, (ndiv ? 0x3ff : 0) | (ch0_mdiv ? 0xff << 13 : 0),
+		   ndiv | ch0_mdiv << 13);
 	op(&c, &n, US48_OP_RMW, GENPLL_CTRL2, mask, val);
 	GP_LOAD(le);
 	op(&c, &n, US48_OP_CHECK, GENPLL_CTRL2, mask, val);
@@ -238,7 +241,7 @@ int us48_sram_clk_axi(u32 ch3_mdiv, u32 ch4_mdiv, u32 ndiv)
 	return us48_sram_clk_run(&c);
 }
 #else
-int us48_sram_clk_axi(u32 ch3_mdiv, u32 ch4_mdiv, u32 ndiv)
+int us48_sram_clk_axi(u32 ch3_mdiv, u32 ch4_mdiv, u32 ndiv, u32 ch0_mdiv)
 {
 	return -EPERM;
 }

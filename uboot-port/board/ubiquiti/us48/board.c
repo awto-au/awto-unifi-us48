@@ -153,10 +153,11 @@ static int us48_axi_status __section(".data") = 0;
 static int __maybe_unused us48_axi_switch(int mhz)
 {
 	void *fdt = (void *)gd->fdt_blob;
-	/* VCO 2000 (ndiv 80) up to 667; above that mdiv 3 and VCO = 3 x AXI */
-	u32 mdiv = mhz > 667 ? 3 : (2000 + mhz / 2) / mhz, ndiv = mhz > 667 ? mhz * 3 / 25 : 0;
-	u32 apb = 25000000 / 4 * (ndiv ?: 80) / mdiv;
-	int ret = us48_sram_clk_axi(mdiv, 0, ndiv);
+	/* VCO 2000 up to 667; above: VCO = 4 x AXI, ch0 held at 200 and ch4 at ~250 MHz (consumers unknown, #17) */
+	bool hi = mhz > 667;
+	u32 mdiv = hi ? 4 : (2000 + mhz / 2) / mhz, ndiv = hi ? mhz * 4 / 25 : 0, vco = 25 * (ndiv ?: 80);
+	u32 apb = vco * 1000000 / mdiv / 4;
+	int ret = us48_sram_clk_axi(mdiv, hi ? (vco + 125) / 250 : 0, ndiv, hi ? (vco + 100) / 200 : 0);
 
 	if (ret)
 		return ret;
