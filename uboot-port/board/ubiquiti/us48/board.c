@@ -153,13 +153,16 @@ static int us48_axi_status __section(".data") = 0;
 static int __maybe_unused us48_axi_switch(int mhz)
 {
 	void *fdt = (void *)gd->fdt_blob;
-	int ret = us48_sram_clk_axi((2000 + mhz / 2) / mhz, 0);
+	/* VCO 2000 (ndiv 80) up to 667; above that mdiv 3 and VCO = 3 x AXI */
+	u32 mdiv = mhz > 667 ? 3 : (2000 + mhz / 2) / mhz, ndiv = mhz > 667 ? mhz * 3 / 25 : 0;
+	u32 apb = 25000000 / 4 * (ndiv ?: 80) / mdiv;
+	int ret = us48_sram_clk_axi(mdiv, 0, ndiv);
 
 	if (ret)
 		return ret;
-	ret = fdt_setprop_inplace_u32(fdt, fdt_path_offset(fdt, "/clocks/clock-apb"), "clock-frequency", mhz * 250000);
+	ret = fdt_setprop_inplace_u32(fdt, fdt_path_offset(fdt, "/clocks/clock-apb"), "clock-frequency", apb);
 	return ret ?: fdt_setprop_inplace_u32(fdt, fdt_path_offset(fdt, "/axi@18000000/serial@400"), "clock-frequency",
-					      mhz * 250000);
+					      apb);
 }
 
 /* Before timer_init: the global timer reads its rate from periph_clk (below) once at probe */
