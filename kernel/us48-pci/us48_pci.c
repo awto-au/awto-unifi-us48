@@ -222,6 +222,18 @@ void us48_pci_win_put(struct us48_pci *p)
 }
 EXPORT_SYMBOL_GPL(us48_pci_win_put);
 
+/* Unit 1 chip reset on link down (#213): an a1 reset then clears a stuck unit 1 instead of leaving a wedge */
+static void unit1_reset_on_link_down(struct us48_pci *p)
+{
+	void __iomem *en = us48_pci_win_get(p, HW_PAXB0_BASE + HW_PAXB0_RESET_ENABLE_IN_PCIE_LINK_DOWN);
+
+	if (IS_ERR(en))
+		return;
+	writel(HW_PAXB0_RESET_ENABLE_IN_PCIE_LINK_DOWN_EN_CHIP_RESET_MASK, en);
+	dev_info(&p->pdev->dev, "unit 1 chip reset on link down %#x\n", readl(en));
+	us48_pci_win_put(p);
+}
+
 /* --- a2 outbound window to host RAM --- */
 
 int us48_pci_outbound_map(struct us48_pci *p, phys_addr_t host, size_t len, u32 *axi)
@@ -478,6 +490,8 @@ static int us48_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	debugfs_create_file("paxb", 0444, p->dbg, p, &paxb_fops);
 	debugfs_create_file("genpll", 0444, p->dbg, p, &genpll_fops);
 	debugfs_create_file("poke", 0200, p->dbg, p, &poke_fops);
+
+	unit1_reset_on_link_down(p);
 
 	/* awto-uboot probe marker (#98): a CMIC read stalled on an earlier boot; any BAR2 access would hang a1 */
 	cmic_suspect = readl(p->bar0 + HW_PAXB1_EP_BASE + HW_PAXB1_EP_PCIE_SYS_EQ_PAGE_UPPER) == U1_MARK_PROBING;

@@ -183,12 +183,33 @@ bool us48_unit1_cmic_arm(void)
 	return true;
 }
 
+#define U1_IMAP0_7	((void __iomem *)(EP_BAR0 + HW_PAXB1_EP_BASE + HW_PAXB1_EP_IMAP0_7))
+#define U1_IMAP0_7_DEF	0x18032001U
+
+/*
+ * Unit 1 resets its whole chip when the link drops (a1 reset, PERST#): a stuck transaction no longer survives into
+ * the next boot as a wedge that only a power cycle clears (#213). Power-on value 0: set on every boot.
+ */
+static void unit1_reset_on_link_down(void)
+{
+	void __iomem *en = (void __iomem *)(EP_BAR0 + HW_BAR0_AXI_WIN_BASE + HW_PAXB0_RESET_ENABLE_IN_PCIE_LINK_DOWN);
+
+	writel(HW_PAXB0_BASE | 1, U1_IMAP0_7);
+	readl(U1_IMAP0_7);	/* posted write: page select must land before the window access */
+	writel(HW_PAXB0_RESET_ENABLE_IN_PCIE_LINK_DOWN_EN_CHIP_RESET_MASK, en);
+	printf("unit 1: chip reset on link down %#x\n", readl(en));
+	writel(U1_IMAP0_7_DEF, U1_IMAP0_7);
+	readl(U1_IMAP0_7);
+}
+
 /* The first BAR2 read returned: clear the marker; ok = value looked sane */
 void us48_unit1_cmic_done(bool ok)
 {
 	writel(0, U1_MARK);
 	wedge_write(0);
 	cmic_ok = ok;
+	if (ok)
+		unit1_reset_on_link_down();
 }
 
 static int pcie_init(void)
