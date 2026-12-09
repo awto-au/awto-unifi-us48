@@ -202,6 +202,7 @@ struct us48_cmic {
 	unsigned int tx_head;		/* next free slot (free-running) */
 	unsigned int tx_run;		/* end of the chain the engine runs; tx_tail..tx_run in flight */
 	unsigned int tx_tail;		/* oldest unreaped slot */
+	bool tx_stopped;		/* port queues stopped on ring full; reap wakes them once */
 	struct us48_br br[US48_BR_MAX];	/* switchdev bridges on this unit; rtnl */
 	u8 l2_modid;			/* MODULE_ID of own ports in L2X/L2_USER_ENTRY (PORT_TAB.MY_MODID); rtnl */
 	int l2u_bpdu;			/* L2_USER_ENTRY index of the BPDU trap, -1 = none */

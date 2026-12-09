@@ -462,8 +462,7 @@ bool us48_zc_rx(struct us48_cmic *u, int i, u32 w15)
 		goto out;
 	}
 	spin_lock(&uo->tx_lock);
-	if (uo->tx_head - uo->tx_tail >= TX_RING)
-		us48_tx_reap_locked(uo);
+	us48_tx_reap_locked(uo);	/* every frame: a finished chain relaunches now, not at the end of the NAPI batch */
 	if (uo->tx_head - uo->tx_tail >= TX_RING) {
 		spin_unlock(&uo->tx_lock);
 		zs.busy++;
@@ -521,6 +520,7 @@ bool us48_zc_rx(struct us48_cmic *u, int i, u32 w15)
 	memcpy(&dcb[18], &dcb[2], 16);
 	uo->tx_meta[n] = z->out_idx << 16 | wire;
 	uo->tx_head++;
+	us48_tx_launch(uo);		/* idle engine: start now; busy: the reap above chains the backlog */
 	spin_unlock(&uo->tx_lock);
 	u->zc_kick |= BIT(uo->modid);
 

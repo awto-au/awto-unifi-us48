@@ -1100,7 +1100,10 @@ void us48_tx_reap_locked(struct us48_cmic *u)
 		wr(u, DMA_STAT_CLR, BIT(TX_CH));
 		us48_tx_launch(u);
 	}
-	tx_wake_all(u);
+	if (u->tx_stopped) {	/* zc reaps per frame: waking 48 queues each time cost more than the reap */
+		u->tx_stopped = false;
+		tx_wake_all(u);
+	}
 }
 
 static void tx_reap(struct us48_cmic *u)
@@ -1372,6 +1375,7 @@ static netdev_tx_t us48_xmit(struct sk_buff *skb, struct net_device *nd)
 	if (u->tx_head - u->tx_tail >= TX_RING) {
 		for (i = 0; i < u->nports; i++)
 			netif_stop_queue(u->port[i]->ndev);
+		u->tx_stopped = true;
 		spin_unlock(&u->tx_lock);
 		return NETDEV_TX_BUSY;
 	}
@@ -1396,9 +1400,11 @@ static netdev_tx_t us48_xmit(struct sk_buff *skb, struct net_device *nd)
 			u->tx_meta[n] = i << 16 | len;
 	dma_sync_single_for_device(u->dma_dev, u->tx_buf_dma + n * BUF_SZ, len + 16, DMA_TO_DEVICE);
 	u->tx_head++;
-	if (u->tx_head - u->tx_tail >= TX_RING)	/* stopped only when the ring is full; __tx_reap wakes */
+	if (u->tx_head - u->tx_tail >= TX_RING) {	/* stopped only when the ring is full; reap wakes */
 		for (i = 0; i < u->nports; i++)
 			netif_stop_queue(u->port[i]->ndev);
+		u->tx_stopped = true;
+	}
 	us48_tx_launch(u);
 	spin_unlock(&u->tx_lock);
 	dev_consume_skb_any(skb);
