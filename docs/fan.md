@@ -94,6 +94,13 @@ CMIC unit 0 MSPI @ AXI `0x48001500`. Captured after `swctrl fan set level N`; di
 - No tach (stock reports 0 RPM). No fan IC on any PCA9548 channel (no `0x2e` / ADT7475), so fan control is not I2C. Fan-off needs the drive circuit identified (board photos) or a power-side switch not yet found; candidate GPIOs probed with `scripts/fan_gpio_probe.py` (#12).
 - Stock default after switchdrvr start: level 1 (70 %). Power-on state before that: unknown.
 
+## Fan-off candidates (#115, research 2026-12-10, not bench-tested)
+
+- Levels are a 2-bit select (4 states): level 0 = both lines low = lowest drive this circuit has; "50 %" is a firmware label, drive not measured.
+- Lead: sweep step 0xff (level 3 + bits 7:6, 3:0 set) was logged as "no audible change from 0x00" although 0x30 alone is loud; either a mis-note or the extra bits gate the level. Untested combos: 0x3f, 0x70, 0xb0, 0xf0, 0xcf; sweep ran chain (1,0) only, ports byte 0x00 (stock sends 0xaa).
+- Unmeasured: fan header voltage / PWM per level (needs a meter or scope at the header; analog select vs PWM vs power switch).
+- Ruled out: I2C fan IC, stock level -1/off (profile type 0), single bits 7:6 / 3:0 electrically (bit walk).
+
 ## Linux drivers (#19, mainline only)
 
 Policy is in the DT thermal zones, no daemon. Modules are loaded by `us48-thermal` (init S14), after `us48_pci` (S04).

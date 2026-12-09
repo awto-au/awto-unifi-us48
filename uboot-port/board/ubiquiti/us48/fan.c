@@ -107,10 +107,13 @@ static int fan_group(int group, u8 level, bool quiet)
 	return ok ? 0 : -EIO;
 }
 
+/* PEAK_TEMP_DATA is the lowest code seen (hottest); 0x3ff = tracker cleared, no sample yet (#213, #215) */
+#define PEAK_NONE	0x7fffffff
+
 /* Die temperature in 0.1 C, or negative errno. PVTMON via S-channel; stock init only when the TOP ring/PVT is down. */
 static int pvt_read(struct bcm_cmic_unit *u, int *tenths, int *peak)
 {
-	u32 ring = readl(u->base + RING_MAP_16_23), v = 0, code;
+	u32 ring = readl(u->base + RING_MAP_16_23), v = 0, code, pcode;
 	int ret, n;
 
 	if (ring == 0xffffffff)
@@ -143,7 +146,8 @@ static int pvt_read(struct bcm_cmic_unit *u, int *tenths, int *peak)
 				if (n)
 					printf("pvt: first valid sample at poll %d\n", n);
 				*tenths = t;
-				*peak = (4180000 - 5556 * (int)((v >> 22) & 0x3ff)) / 1000;
+				pcode = (v >> 22) & 0x3ff;
+				*peak = pcode && pcode != 0x3ff ? (4180000 - 5556 * (int)pcode) / 1000 : PEAK_NONE;
 				return 0;
 			}
 		}
@@ -162,7 +166,10 @@ static void pvt_show(const char *name, struct bcm_cmic_unit *u, int *hot)
 		*hot |= !FAN_QUIET;
 		return;
 	}
-	printf("fan: %s PVTMON %d.%d C (peak %d.%d C)\n", name, t / 10, (int)abs(t % 10), pk / 10, (int)abs(pk % 10));
+	if (pk == PEAK_NONE)
+		printf("fan: %s PVTMON %d.%d C (peak: none yet)\n", name, t / 10, (int)abs(t % 10));
+	else
+		printf("fan: %s PVTMON %d.%d C (peak %d.%d C)\n", name, t / 10, (int)abs(t % 10), pk / 10, (int)abs(pk % 10));
 	if (t >= DIE_HOT)
 		*hot = 1;
 }
