@@ -121,7 +121,7 @@ Related: #63, #69, #20, #73, [uboot.md](uboot.md), [uboot-second-stage.md](uboot
 - awto-uboot `CONFIG_BOOTDELAY=1`, `CONFIG_BOOTCOMMAND="us48boot"` (`uboot-port/cmd/us48boot.c`): `sf probe`, read the 64 B uImage header at `0x2e0000`, check magic + header CRC + length (<= 13 MiB - 64), read exactly header + data, `bootm` (data CRC checked). Any failure prints the reason and stays at the prompt; no fallback.
 - Flashed: uboot slot = `tmp/uboot/us48-uboot-chain.bin` (2026-12-10: unit 1 min init + TSC0/microcode init + RX restart for xe1, 965680 B, read-back crc `87274c1a`, `scripts/u2_flash_uboot.py`, #213); kernel slot = normal image of 36596ff (2026-12-10, 5637898 B, crc `05037709`; boot-time core PLL mdiv 22 + `/config/us48-ports-down`). Env untouched.
 - uboot TFTP over xe1 after an a1 reset (unit 1 chip-reset, #213): min init (5541 ops) + TSC0 init with microcode + one RX restart after first link, then plain `setenv ethact ethernet@8040000` (no prep line). Without the RX restart, RX takes FCS errors and TFTP stalls.
-- Warm unit 1 (no chip reset: `scripts/u2_xe1_warm.py` path, or a RAM-booted image) still needs the prep line; `u2_xe1_warm.py` sends it.
+- Warm unit 1 straight from Linux (f18 cleared, `scripts/u2_xe1_warm.py --no-prep`): no prep line needed either (ping + 966 KB TFTP, 2026-12-10). A second uboot in a row (RAM-booted from the first) still stalls TFTP: open, #213.
 - Catching the 1 s window: `dev.py _listen` sends a space every 20 ms from the `awto-uboot 20` banner until the prompt; uboot-1's own `autoboot:  0` line is not treated as a window.
 - `autochain_boot.py --full`: relay power-cycle, timestamps every stage, host-side ping + TCP :22 probes, ends 5 s after the shell prompt (or at ssh).
 
