@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""a2_cmc1_tx — unit 1 CMC1 TX DMA from unit 1 SRAM (0x1b000000) vs a1 host RAM, driven from a1 (#214 step 1).
+"""a2_cmc1_tx — unit 1 CMC1 TX/RX DMA against unit 1 SRAM (0x1b000000) vs a1 host RAM, driven from a1 (#214).
 
-Usage: a2_cmc1_tx.py [--port LPORT=26] [--ms MS=500] [--npkt N=16] [--build] [--keep]
+Usage: a2_cmc1_tx.py [--rx] [--port LPORT=26] [--ms MS=500] [--npkt N=16] [--build] [--keep]
+- --rx (step 2): TX ring to the CPU port (HG, port 0, txq 0) looped into a CMC1 ch1 RX ring in SRAM: 64 B ring x2, then
+  single-pass 512 B x14 and 1518 B x6 (content checked). CMC1 ch1 admits COS 0 and takes the frames from CMC0 while armed.
+  The CPU-port loop wedged the CMIC TX path in ~6 of ~20 runs (ring > 64 B, burst mode, 2 TX channels, a repeated 64 B
+  ring): a1 TX on unit 1 stalls until a power cycle (us48_power.py cycle). Run it only when a cycle is acceptable.
 - Board side: kernel/us48-cmc1tx (sysfs cmd/result on aux us48_pci.bustest.0; CMC1 only, CMC0 untouched), loaded for the run.
 - Per case: egress MAC TPKT of xe49 (us48_cmic_xe `tsc` param) before/after + CMC1 DMA TXPKT counter; port 26 = xe49.
 - Cases: SRAM / host RAM x {2 DCBs per packet, 1 DCB} x frame {64, 512, 1518} B incl. FCS. Each run = --ms of DMA.
@@ -63,11 +67,24 @@ def run_case(length: int, flags: int, npkt: int, ms: int, port: int) -> dict | N
     return m
 
 
+def rx_cases() -> int:
+    log(f"# {time.strftime('%Y-%m-%dT%H:%M:%S%z')} RX loop via CPU port, core clock as set (core_pll)")
+    # (len, npkt, ms, flags): flags 18 = 1 DCB + RX ring; 22 = + single pass
+    rc = 0
+    for length, npkt, ms, flags in [(64, 16, 100, 18), (64, 16, 100, 18), (512, 14, 50, 22), (1518, 6, 50, 22)]:
+        r = lx(f"echo 'tx {length} 0 {npkt} {ms} {flags} 0' > {AUX}/cmd || echo CMDFAIL; cat {AUX}/result")
+        out = r.stdout.strip().splitlines()
+        log(f"len={length} npkt={npkt} flags={flags}: {out[-1] if out else r.stderr.strip()}")
+        rc |= int("CMDFAIL" in out or r.returncode != 0)
+    return rc
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=26)
     ap.add_argument("--ms", type=int, default=500)
     ap.add_argument("--npkt", type=int, default=16)
+    ap.add_argument("--rx", action="store_true")
     ap.add_argument("--build", action="store_true")
     ap.add_argument("--keep", action="store_true")
     a = ap.parse_args()
@@ -86,6 +103,8 @@ def main() -> int:
         sys.exit(f"insmod failed: {r.stdout}{r.stderr}")
     rc = 0
     try:
+        if a.rx:
+            return rx_cases()
         log(f"# {time.strftime('%Y-%m-%dT%H:%M:%S%z')} port={a.port} ms={a.ms} npkt={a.npkt}")
         log(f"{'case':<11}{'len':>5}{'DMA pkts':>10}{'dt_us':>9}{'pps':>10}{'Gbit/s':>8}{'MAC TPKT':>10}  stat")
         for length in (64, 512, 1518):
@@ -94,8 +113,8 @@ def main() -> int:
                 if not m:
                     rc = 1
                     continue
-                pps = int(m["pps"])
-                log(f"{name:<11}{length:>5}{m['pkts']:>10}{m['dt_us']:>9}{pps:>10}{pps * length * 8 / 1e9:>8.2f}{m['mac_tx']:>10}  "
+                pps = int(m["tx_pps"])
+                log(f"{name:<11}{length:>5}{m['tx_pkts']:>10}{m['dt_us']:>9}{pps:>10}{pps * length * 8 / 1e9:>8.2f}{m['mac_tx']:>10}  "
                     f"end_stat={m['end_stat']} dcb0_w15={m['dcb0_w15']}")
                 if re.search(r"[1-9a-f]", m["end_stat"][:5], re.I):
                     log("  DMA_STAT error bits set (decode/ECC): stop")
