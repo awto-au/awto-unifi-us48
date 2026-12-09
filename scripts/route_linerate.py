@@ -6,6 +6,7 @@ Path: Selwyn macvlan on enp8s0 in netns `rla` (10.99.1.1) -> sw1 -> xe50 (10.99.
   flowtable `flags offload` feeding the us48_cmic zero-copy fast path (-zc: `zc=1` for the case, 0 after; #208).
 - Both ends are macvlans in netns: the host firewall drops 5201 from a routed subnet, and a moved physical NIC takes up to 90 s to come back after `netns del`; iperf3 client in `rl`, server in `rla`, both directions (-R), board CPU busy % and die temps per run.
 - Board changes undone after the run: test addresses, nft table `rl`, ip_forward, ge4/xe50 back into br0 (or ge4 down).
+Env: US48_HOST_NIC (front host NIC), US48_UPLINK_NIC, US48_FRONT_PORT (board front port, default ge4).
 Usage: scripts/route_linerate.py [--secs 10] [--only route,nat,route-ft,nat-ft,route-zc,nat-zc]. Log: tmp/logs/route_linerate.log
 """
 import argparse
@@ -32,7 +33,7 @@ NS, NSA = "rl", "rla"
 # lab.toml names (enp6s0 <-> front 4, enp8s0 = mlx4 on sw1 lan5); names shift with Selwyn's kernel: env overrides
 HOST_NIC = os.environ.get("US48_HOST_NIC", "enp6s0")
 UPLINK_NIC = os.environ.get("US48_UPLINK_NIC", "enp8s0")
-PORT = "ge4"
+PORT = os.environ.get("US48_FRONT_PORT", "ge4")   # xe49 = 10G front via sw2 lan4 -> sw1 lan8 -> lan7 (host enp6s0)
 MGMT = "192.168.25.210"   # ip-registry us48-br0
 H_A, B_A, B_B, H_B = "10.99.1.1", "10.99.1.254", "10.99.2.254", "10.99.2.2"   # test subnets, not house LAN
 BOARD_CMD_S = 15        # one board command: busybox/nft/modprobe < 1 s; ssh setup ~1 s
