@@ -100,8 +100,9 @@ CMIC unit 0 MSPI @ AXI `0x48001500`. Captured after `swctrl fan set level N`; di
 - Levels are a 2-bit select (4 states): level 0 = both lines low = lowest drive this circuit has; "50 %" is a firmware label, drive not measured.
 - Bench 2026-12-10, both groups, `fan raw <byte0>` in awto-uboot, ports bytes 0xaa, Dan by ear: `0xff` = loud (like level 3), `0xcf` = same as level 0. Bits 7:6 and 3:0 do nothing alone or together; the old "0xff no change" sweep note was a mis-note.
 - Rest of the frame = PoE port mode fields (bytes 1-6), so the chain has no fan-off bit. Reset/power-on state (frame not yet sent) = loud.
+- Stock off path (switchdrvr 7.5.15): only fan profile type 1 (US-48-G1, US-16-150W) has off = ChipcommonA GPIO10 (`0x5f7430` -> RMW `0x18000064` bit 10). Ours is type 0 (presets, floor level 0). CCA10 driven high and low on our board: no fan change (2026-12-10, #115).
 - Real 0 % needs hardware: fan header voltage per level (meter/scope at the header) to find the drive circuit, then a switch or a mod.
-- Ruled out: I2C fan IC, stock level -1/off (profile type 0), byte-0 bits 7:6 / 3:0 (single and combined).
+- Ruled out: I2C fan IC, stock level -1/off (profile type 0), byte-0 bits 7:6 / 3:0 (single and all together), CCA GPIO10.
 
 ## Linux drivers (#19, mainline only)
 
