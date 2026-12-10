@@ -814,6 +814,25 @@ static void port_ifilter_on(struct us48_cmic *u, int lport)
 	sbus(u, 0x09, BLK_IPIPE, PORT_TAB(lport), e, 8);
 }
 
+/*
+ * Unit modid in PORT_TAB.MY_MODID (40:7) and EGR_PORT.MY_MODID (15:9), EGR_PORT.EN_EFILTER (3) = 1, as stock (#136, #200):
+ * cold init leaves unit 1 at 0, but L2X entries and the static CPU entry use u->modid.
+ */
+#define EGR_PORT(lp)	(0x04000900 | (lp))
+static void port_modid_efilter(struct us48_cmic *u, int lport)
+{
+	u32 e[8], r;
+
+	if (!sbus(u, 0x07, BLK_IPIPE, PORT_TAB(lport), e, 8)) {
+		e[1] = (e[1] & ~(0x7fu << 8)) | (u32)u->modid << 8;	/* bits 40..46 */
+		sbus(u, 0x09, BLK_IPIPE, PORT_TAB(lport), e, 8);
+	}
+	if (!sbus(u, 0x0b, BLK_EPIPE, EGR_PORT(lport), &r, 1)) {
+		r = (r & ~(0x7fu << 9)) | (u32)u->modid << 9 | BIT(3);
+		sbus(u, 0x0d, BLK_EPIPE, EGR_PORT(lport), &r, 1);
+	}
+}
+
 static void set_field(u32 *e, int lsb, int width, u64 v)
 {
 	int i;
@@ -1859,6 +1878,7 @@ int us48_probe_common(struct device *dev, struct device *dma_dev, void __iomem *
 
 		port_enable(p);
 		port_ifilter_on(u, p->cfg->lport);
+		port_modid_efilter(u, p->cfg->lport);
 		/* Copper is down until opened (PHY probe: SDK _bcm_port_probe "leave port disabled"); copper_enable() does VLAN + PORT_TAB. */
 		if (p->cfg->copper)
 			continue;

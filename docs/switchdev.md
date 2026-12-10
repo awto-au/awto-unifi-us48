@@ -90,7 +90,7 @@ Linux bridge -> ASIC mapping for both BCM5334x units; base for the L3/NAT offloa
   - Walk (no traffic, after a burst): u0 53-87 ms, u1 168-318 ms; during a burst u0 225-290 ms, u1 345-420 ms.
   - Idle CPU with one bridge vs none: u0 7.2 vs 7.2 %, u1 7.8 vs 7.5 %. Learn latency 0.7-11.1 ms.
 - Carrier loss (`linkdown` step): bridge sets the port DISABLED -> STP attr -> `port_flush` dynamic (the SDK linkscan `bcm_l2_addr_delete_by_port` equivalent, L2X TABLE_DELETE 0x26 per entry), static kept. Admin down of ge8: flush logged 228 ms after the command (one 16384-entry walk). Far-end admin down powers the far PHY down (#133, driver-internals 12.7): ge8 link down +1.1-1.3 s, flush +1.2-1.4 s (2026-11-19). Station-move test needs a second cable (#138).
-- MODULE_ID: unit 1 learns MODULE_ID 0 (PORT_TAB.MY_MODID 0 after our cold init), not the driver's modid 1. The L2X/L2_USER_ENTRY fields use MY_MODID read at the first join (`l2_modid_check`); the switch id keeps modid.
+- MODULE_ID: both units program PORT_TAB.MY_MODID = unit modid (unit 1: 1) and EGR_PORT.MY_MODID + EN_EFILTER 1 at probe (`port_modid_efilter`, #136, #200; cold init leaves unit 1 at 0). The L2X/L2_USER_ENTRY fields use MY_MODID read at the first join (`l2_modid_check`); the switch id keeps modid.
 
 ## offload_fwd_mark
 
