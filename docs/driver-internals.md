@@ -891,7 +891,14 @@ Tags: C = source/stock trace/live read, I = inferred. SDK = OpenBCM 6.5.16 (`sdk
   - The sfp module's own presence poll is fixed at 100 ms (`drivers/net/phy/sfp.c` `SFP_POLL_INTERVAL`, a `#define`, no parameter): not tunable.
   - Unit 1 XLPORT0 (xe49/xe50) is not gated.
 - Never gated: unit 0 GPORT0 (ge1, management, up from boot). An octal goes back down only by a reload (not when its ports go admin down again).
-- Not done, for Dan (no citation or owned by another branch): #25 comment of 2026-11-19.
+- Not done (no citation, or another branch owns it):
+  - xe49/xe50 admin down = OpenMDK `_tsc_serdes_stop` (bcmi_tsc_xgxs_drv.c:1960: credits off, lane resets, ELEC_IDLE, DISABLE_TX_R); re-enable only proven from stock's parked state (13.5); xe50 must stay as is (#105).
+  - Unit 1 TSC0 lanes 1/3: ELEC_IDLE from stage 0, no stage 2; `POWER.TX/RX_PWRDWN_ANALOG` exist per lane, OpenMDK only writes 0: no cited value.
+  - SFP TX_DISABLE (CMIC_GP 2/3 per unit): polarity inferred, output-enable unknown; SFP 1 (front 51) holds an optic to sw1 lan6 unused by default, laser likely on.
+  - BroadSync PLL 0/1 (TOP_MISC_CONTROL_1 b2/b3) and TS PLL (TOP_TS_PLL_CTRL_4 b2): regdb power-down bits, features unused, no SDK/stock write.
+  - TOP_CLOCKING_ENFORCE_PSG live `0x07ffffff`: SDK clears only CLK_ENFORCE_XLPORT (already 0); GPORT / L2LU / L2MC / L3LU would be by analogy.
+  - LEDUP not gated; EEE on linked copper (GPORT_EEE_POWERDOWN_EN + PHY EEE) needs peer support; GPORT MAC reset hold for unopened blocks (TOP_SOFT_RESET GP*_RST_L) and octal re-gating when all ports go admin down: not written; BCM54282 chip-level power-down: only per-port PDN known.
+- Regression of ed6b1f2 (2026-11-19, RAM boot): copper_check 8/8, copper_admin_test 6/6, switchdev_test 0 FAIL, stp_loop_test pass, cold init 0 FAILED after reload; octal power-up verified on ge17/ge41 (GPORT2), ge32 (unit 1 GPORT0), ge9/ge33 (GPORT1, no peer: PHY answers, other octal PHYs PDN again).
 
 ## 17. SFP module state (#147)
 

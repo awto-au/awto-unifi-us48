@@ -64,9 +64,26 @@ Not in the line: PoE invalid-temperature counter (the hwmon driver has none), 53
 | `unit1-<sfp>` | SFP+ netdevs (hwdb `xe*`) exist | FAIL if missing |
 | `unit1-<probe>` | hwdb `role = "unit1_probe"` copper netdev exists (not opened at boot: `copper_ready` 0 is reported, not judged) | FAIL if missing |
 
+## Field failures the health line targets (#18, research 2026-11-19)
+
+- Sources: EEVblog / EduGeek / Spiceworks / TidalPaladin repair reports on US-48/24/16 units; thread titles only for Reddit and community.ui.com. Gen1 boards share the PSU/PoE design.
+
+| Failure | Telemetry |
+|---|---|
+| PSU dead (PWM controller + 800 V MOSFET shorted; 24 / 26.5 / 53 V rails, no standby, no PMBus) | 53 V rail proxy: BCM59111 VM per powered port, warn below ~50 V or on steps (not implemented) |
+| PSU / PoE board after a port surge; fans low then 100 % after ~15 s when the CPU never boots | per-port PSE fault events (TCUT/TSTA); log a PoE chip that stops ACKing; safe fan level before Linux (#100) |
+| Boot loop on PoE load / after outage, no logs | reset cause + boot counter + RAM record (`cause`, `boot`, `prev` above), PoE load at boot |
+| Non-PoE US-48 fans OFF at 81-84 C, `fan control failed` | never OFF (done, [fan.md](fan.md)); `fan` field = last acked frame (no read-back, no tach) |
+| Hot-room shutdown (rated ambient -5..40 C) | thermal trips ([fan.md](fan.md), #117) |
+| False PoE over-temp 367 C | raw <= 0x53 rejected in the bcm59111 hwmon (T = 367 - 2 x raw) |
+| No boot, rails fine, flash CS never asserted | `jedec`, `uboot`/`ubcrc`, `kcrc` per boot |
+| BGA/DDR joints (thermal cycling) | steady fan curve; U-Boot memory test |
+
+- Datasheet (`/vendors/ubiquiti/`, UniFi PoE switch): US-48-500W 64 W with PoE off, 500 W max; noise 10.7-23.6 dBr over fan levels 0-3.
+
 ## Limits
 
-- 80 C = LM75 emergency trip of the quiet rule (fans to 100 %), 110 C = die trip, 70 C / 100 C = their hysteresis points ([fan.md](fan.md)).
+- 80 C = LM75 emergency trip of the quiet rule (fans to 100 %), 95 C = die trip, 70 C / 85 C = their hysteresis points ([fan.md](fan.md)).
 - No `i2cdetect` on `i2c-0`/`i2c-1`: hangs, pads unrouted ([board.md](board.md#i2c-topology)). The PoE FW_REV read is `i2cget` of one register on a bound device, and only with the driver present.
 - `clock`: mainline prints `Switching to timer-based delay loop` + `1000.00 BogoMIPS (lpj=500000)` at ARM 1000 MHz (2026-11-19, #35), so BogoMIPS tracks PERIPHCLK = ARM / 2, not a calibrated loop (stock: calibrated, 795 at ~398 MHz). A PERIPHCLK ratio change breaks the check.
 - Not covered: EEPROM, DDR patterns, JSON output, per-step time bounds.

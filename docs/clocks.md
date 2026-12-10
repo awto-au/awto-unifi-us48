@@ -29,8 +29,8 @@
 
 | Domain | Rated max | Board allows | We run | Why the gap | How to change | Risk | Safe RAM-only test |
 |---|---|---|---|---|---|---|---|
-| **CPU (A9, 1 core)** | no BCM53344 datasheet in repo. `[DL]` table has 400/448/500/560/600/800/896/1000/1100/1120/1200; b15x SKUs of the same die boot at 1000 (C `[DL]` bcm95615x.c). Rated for this SKU: unknown (I) | core rail = resistor-set buck, no voltage control seen (I); heat: CPU share small next to 2 switch cores, 6 PHYs, 12 PSEs (I) | 400 MHz, fid 6 (C `[UB]`); RAM-only trials ran 800/1000/1200/1400 stable (E1/E2, #17) | SKU policy in Broadcom U-Boot: dev IDs 0x8342-47/0x8393/94 forced to 400 (C `[DL]` bcm95615x.c). Not a measured limit (I) | CCU `POLICY_FREQ` fid 6 -> 7 (800, no relock), or relock to 1000. Sequences: E1, E2 below | 800: low (power-cycle or SP805 reset restores 400). 1000: medium (relock, no voltage margin) | E0 then E1 at the U-Boot prompt before `bootm` |
-| **AXI / APB** | `[DL]` genpll.c: AXI 100/200/250/285/400 MHz; b15x comment AXI 400, APB 100 (C) | unknown (I) | AXI 200, APB 50 (C `[UB]`) | SKU policy (I) | GENPLL ch3 mdiv (CTRL2 [15:8]) + load strobe, sequence E5 | high: APB moves UART divisor (console garbage), SP805 timeout (halves at 100 MHz), SP804, I2C timing, MSPI SPBR; DT `apb_clk` fixed 50 MHz must follow | none cheap; only E5 with console loss accepted, uboot-2 RAM only |
+| **CPU (A9, 1 core)** | no BCM53344 datasheet in repo. `[DL]` table has 400/448/500/560/600/800/896/1000/1100/1120/1200; b15x SKUs of the same die boot at 1000 (C `[DL]` bcm95615x.c). Rated for this SKU: unknown (I) | core rail = resistor-set buck, no voltage control seen (I); heat: CPU share small next to 2 switch cores, 6 PHYs, 12 PSEs (I) | 1000 MHz (awto-uboot `CONFIG_US48_CPU_MHZ`, Dan 2026-11-15); stock 400 fid 6 (C `[UB]`). Linux stable to 1400, 1550 corrupts memory ([cpu-sweep.md](cpu-sweep.md)) | SKU policy in Broadcom U-Boot: dev IDs 0x8342-47/0x8393/94 forced to 400 (C `[DL]` bcm95615x.c). Not a measured limit (I) | CCU `POLICY_FREQ` fid 6 -> 7 (800, no relock), or relock to 1000. Sequences: E1, E2 below | 800: low (power-cycle or SP805 reset restores 400). 1000: medium (relock, no voltage margin) | E0 then E1 at the U-Boot prompt before `bootm` |
+| **AXI / APB** | `[DL]` genpll.c: AXI 100/200/250/285/400 MHz; b15x comment AXI 400, APB 100 (C) | unknown (I) | AXI 200, APB 50 (C `[UB]`); 750 / APB 187.5 passes RAM-only, not default (results below) | SKU policy (I) | GENPLL ch3 mdiv (CTRL2 [15:8]) + load strobe, sequence E5 | high: APB moves UART divisor (console garbage), SP805 timeout (halves at 100 MHz), SP804, I2C timing, MSPI SPBR; DT `apb_clk` fixed 50 MHz must follow | none cheap; only E5 with console loss accepted, uboot-2 RAM only |
 | **A9 PERIPHCLK** | = ARM/2 | | 200 MHz | follows ARM | none, derived. Consumers: global timer (uboot-2 `CFG_SYS_HZ_CLOCK 200000000` hardcoded, `uboot-port/include/configs/us48.h:9`, C), uboot-1 A9 private WDT (30 s = 0x0165A0BC at 781250 Hz, assumes 200 MHz, C uboot.md §2) | after ARM 800: uboot-2 `udelay` and timeouts run 2x short (I); uboot-1 private WDT expires in ~15 s but is petted by getc/putc and stopped at `bootm` (C uboot.md §2); Linux reads the rate from the PLL registers (C `[LX]`) | uboot-2 now derives the timer rate from the PLL regs and can switch early (`US48_CPU_MHZ`, [uboot-cpu-clock.md](uboot-cpu-clock.md), UNTESTED); the hardcoded constant is only a fallback |
 | **QSPI flash read (BSPI)** | MX25L25635E: READ 50, FAST_READ 80 (8 dummy), 2READ/DREAD 70, 4READ/QREAD 70, 4PP 20 MHz (C `[MX]` AC table) | `QSPI_CLK_SEL` options: 62.5 / 50 / 31.25 MHz (C `[DL]` iproc_qspi.c:229-238). Quad lines wired: unknown (#20) | stock: 50 MHz, 1 lane, 3-byte address (C `[UB]` `qspi_iproc`). uboot-2 reads ~1.8 MB/s (C, #20 comment 2026-11-14) | inherited default, no reason (#20) | `CRU_CONTROL` bits[2:1] = 3 (62.5 MHz); quad: BSPI `bits_per_cycle` + QE bit (#20) | medium: stock U-Boot executes XIP from the BSPI window `0x1c000000` (I: U-Boot text at `0x1c0025e4` = flash base + offset) so a bad clock hangs it. Do it from RAM-resident uboot-2 only. If 62.5 MHz uses opcode 03h it exceeds the 50 MHz READ rating (I) | E3 |
 | **QSPI MSPI (`sf`, spi-nor in Linux)** | SPBR >= 8 (`SPBR_MIN` "for safety", C `[DL]`); SCK = APB/(2 x SPBR) = 3.125 MHz at SPBR 8 (I, base = APB per `[DL]` iproc_qspi.c:286) | flash 50 MHz | DT `spi-max-frequency = <12500000>`, no `clocks`: driver assumes 27 MHz base (C, #20) so the real SCK is unknown (I) | missing `clocks` in DT | DT `clocks` = 50 MHz APB; lower SPBR_MIN only after a scope | low (read-only partitions) | Linux RAM boot, md5 vs backup (#20) |
@@ -41,7 +41,7 @@
 | **UART1** | 3.125 MBd (APB/16) (C 8250 `UART clock rate 50000000`); MAX3321 250 kbps | 460800 works, 921600 fails (C uboot.md §8) | 115200 | U-Boot fixed | n/a | n/a | none |
 | **SerDes / XLPORT / HiGig** | line rates fixed by protocol: 10.3125G SFP+, 1G SFP, 13G HiGig2 between chips (C board.md); TSC ref 156.25 MHz (C driver-internals.md) | | at spec | no gap by design | not tunable | n/a | none |
 | **Switch core** | SDK options: 84.375 native, 135 (any TSC port > 1G), 25 (low power) (C `[OM]`); lower mdiv unvalidated (I) | | not initialised by us (I); stock sets it in switchdrvr | no driver yet | `TOP_MISC_CONTROL_1.CMIC_TO_CORE_PLL_LOAD=1`, `TOP_CORE_PLL_CTRL4.MSTR_CH0_MDIV` (0x2039000), `TOP_CORE_PLL_CTRL2.LOAD_EN_CH0/1` (0x2038800) (C driver-internals.md) | n/a until driver; no forwarding need beyond line rate (I) | none |
-| **DDR** | see [ddr.md](ddr.md) | | 667 MHz | | | | |
+| **DDR** | see [ddr.md](ddr.md) | | 667 MHz; 800 passes RAM-only (results below) | Ubiquiti SKU choice (I) | patched uboot-1 or chained re-init | medium | done, #17 |
 
 ## MIIM MDC (computed; board measurement pending)
 
@@ -199,6 +199,46 @@ mw.l 19000000 0
 - Unit 1 power-on = ch3 mdiv 5 (AXI 400 / APB 100), locked; unit 0 after uboot-1 = mdiv 10. `us48_a2 axi_mhz` applies this sequence to unit 1 (#79; docs/a2-linux.md "AXI / GENPLL and cache probes").
 - Not worth doing before a benchmark shows AXI-bound work. Side effects listed in the table; also changes the console baud and SP805 period.
 - Ask first: DDR AXI port clock interplay (see [ddr.md](ddr.md)).
+
+## Measured results (#17)
+
+- All RAM-only (awto-uboot chain-booted variant + mainline Linux), US-48-500W test unit; flashed defaults stay CPU 1000 / AXI 200 / DDR 667. CPU sweep tables: [cpu-sweep.md](cpu-sweep.md).
+- Conditions for the throughput rows: 2026-12-09, `scripts/route_linerate.py` `nat-ft` (stack NAT) / `nat-zc` (zero-copy), 10 s per direction, ge4 uplink, fans 50 %, zc modules swapped in; Mb/s front->uplink / uplink->front (CPU %). Closed workload used only as a memory/fabric-bound probe.
+
+| CPU MHz | AXI MHz | DDR MHz | nat-ft | nat-zc |
+|---|---|---|---|---|
+| 1000 | 200 | 667 | 231 / 249 (98 %) | 428 / 847 (70 / 32 %) |
+| 1200 | 200 | 667 | 245 / 267 | 419 / 842 (58 / 31 %) |
+| 1400 | 200 | 667 | 261 / 280 | 414 / 848 (47 / 32 %) |
+| 1000 | 200 | 800 | 239 / 258 | 426 / 894 (59 / 32 %) |
+| 1000 | 400 | 667 | 279 / 301 | 452 / 884 (42 / 20 %) |
+| 1000 | 400 | 800 | 295 / 319 | 462 / 893 (35 / 18 %) |
+| 1000 | 667 | 667 | 308 / 333 | 472 / 899 (38 / 17 %) |
+
+- nat-ft is memory/fabric bound: +40 % CPU clock = +13 %; AXI 200 -> 400 = +21 %; DDR 667 -> 800 = +3-4 %.
+- nat-zc front->uplink is limited by unit 1 TX (`busy` = TX ring full), not by the clocks.
+- Die peaks in these runs: unit 0 83-87 C, unit 1 71-79 C (fans 50 %).
+
+### AXI probe to failure (2026-12-09, CPU 1000, DDR 667, APB = AXI/4 via DT clock-apb, `scripts/image_apb.py`)
+
+| AXI MHz | GENPLL | result |
+|---|---|---|
+| 400 | VCO 2000, ch3 mdiv 5 | ok, clean reboot |
+| 500 | VCO 2000, mdiv 4 | ok, clean reboot |
+| 667 | VCO 2000, mdiv 3 | ok; after `reboot` stock uboot-1 printed garbage at 115200 (soft reset keeps GENPLL/APB), recovered at the next reset (I) |
+| 750 | VCO 3000 (ndiv 120), ch0 mdiv 15 = 200, ch3 mdiv 4, ch4 mdiv 12 = 250; CTRL1 `0001e478`, CTRL2 `000c0400`, LOAD_EN `0x19`; APB 187.5 | ok: 30 MB to and 3x 30 MB from the board over unit 1, byte-identical, 0 `TX stuck`. Highest working. |
+| 800 | VCO 3200 (ndiv 128), ch0 mdiv 16, ch3 mdiv 4, ch4 mdiv 13 = 246 | fails: silent chip reset during a 30 MB put to unit 1 |
+| 1000 | VCO 2000, mdiv 2 | fails: chip resets at the GENPLL switch |
+
+- GENPLL channels: ch3 = AXI; ch0 (200 MHz) and ch4 (250 MHz) have unknown consumers and must be kept at their rates when the VCO moves (VCO 2400 / mdiv 3 with ch0/ch4 moving also broke unit 1 bulk DMA; ch0/ch4 held got past 667). ch1/2/5: 0, probably unused. Field map: CTRL1 CH0 [20:13], CH1 [28:21]; CTRL2 CH2..CH5 bytes; CTRL3 LOAD_EN [21:16]. Not tried: AXI 750 NAT run.
+- Unit 1 wedge: after a failed high-AXI run, unit 1 stays hung (DMA `TX stuck: DMA_STAT 00000300`, BAR0 MMIO read hangs a1, SP805 reset). Warm reboot does not clear it (PERST# untouched), a Linux-driven PERST# pulse (`scripts/unit1_perst.py`: `CLK_CONTROL` 0x18012000 1 -> 0 -> 1) does not clear it either. Only a power cycle does. Any AXI/PCIe probe needs a relay.
+- DDR 800 (DDR PLL, XIP copy of uboot-1, `scripts/uboot1_ddr.py`, #55): shmoo ran at 800 (RD_EN, RD_DQS, WR_DQ pass, "DRAM: 256 MiB"), CK = 25 x 128 x 2 / 8. RAM-state only: a cold boot or reset returns to stock 667, re-runs the shmoo and writes `mtd2` (that boot misses the 15 s `dev.py uboot` window). Permanent 800 = patched uboot-1 (protected region) or a chained re-init each boot (Dan's decision). Past 800 (914 MHz, CH1_MDIV 7) needs Denali timings + CL13/CWL9: no table.
+- Switch core PLL (`TOP_CORE_PLL`, 2026-12-09, `scripts/core_pll.py`, `us48_cmic` `schan` param): both units read CTRL3 `0x87` (NDIV 135, VCO 3375), CTRL4 `0x0006c0c9` (ch0 mdiv 25 = 135 MHz, ch1 mdiv 27), TOP_MISC_CONTROL_1 u0 `5001e880` (CMIC_TO_CORE_PLL_LOAD 1) / u1 `5001e080`.
+  - mdiv 22 (153 MHz) written on both units: CTRL4 `0006c0b1`, CTRL2 LOAD_EN pulse, links stay up, 0 % loss. NAT via unit 1 (nat-ft 246/272 -> 238/245, nat-zc 241/268 -> 235/267): no gain.
+  - Not proven that the core rate moved (time MIIM ops: MDC = f_core / 80 on unit 0). A `us48_cmic` reload or reboot rewrites CTRL4 to stock (`bcm_cmic_hr2_init_data.h`); lasting value needs a module param.
+  - Next sweep step: mdiv 20 (169 MHz), 18 (188 MHz), until failure.
+- Open reads (board): `TOP_CORE_PLL` CTRL0-5 on both units after boot, Denali CTL_149-162 (AXI port priority), PL310 prefetch / ACTLR, PCIe MRRS 1024/2048 with DMA stopped (4096 with live DMA broke RX, #207), who uses XGPLL ch0/3/4/5.
+- At max already: PCIe Gen2 x1 (MPS 128), HiGig 13G x2, BSPI quad. I2C 400 kHz failed (#158).
 
 ## Ranked list (also posted on #17)
 

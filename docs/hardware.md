@@ -25,8 +25,9 @@ boot log, `/proc/bus/pci/devices`, `/proc/interrupts`, `swctrl port|sfp show`.
 | Interface | Rated max | Board allows | We run | Gap reason |
 |---|---|---|---|---|
 | QSPI flash MX25L25635E (read) | 1 I/O 80 MHz (fast read, 8 dummy), 2 I/O 70 MHz, 4 I/O 70 MHz (datasheet v1.3, `/vendors/macronix/mx25l25635e/`) | quad works: IO2/IO3 wired, QE already set, data identical to 1-lane (uboot-2 RAM build, #20) | stock: 50 MHz, 1 lane, 3-byte address (`qspi_iproc: 1-lane output, 3-byte address`); uboot-2 same | inherited default, no recorded reason; uboot-2 DT quad read via BSPI, reads then CPU-bound not flash-bound (#20). Linux: BSPI RAF reads, 2.22 MB/s 1-lane (#84); DT `spi-rx-bus-width = <4>` added, BSPI SCK set by boot stage (docs/core-bringup.md Flash read path) |
-| CPU | see #17 | | 400 MHz (`arm_clk=400MHz`) | #17 |
-| DDR3 | see #55 | | 667 MHz | #55 |
+| CPU | unknown for this SKU (BCM56150 1 GHz) | Linux stable to 1400 MHz | 1000 MHz (stock 400) | run value chosen by Dan 2026-11-15; [cpu-sweep.md](cpu-sweep.md) |
+| AXI | unknown (BCM56150-class SKUs 400) | 750 MHz passes, 800 fails | 200 MHz | untuned stock; [clocks.md](clocks.md#measured-results-17) |
+| DDR3 | DDR3-1333 (667 MHz) per BCM56150 datasheet | 800 MHz shmoo passes RAM-only | 667 MHz | stock SKU choice; [ddr.md](ddr.md), [clocks.md](clocks.md#measured-results-17) |
 
 - Two-chip split: front 1-24 + 51-52 on the BCM53344, 25-50 on the BCM53346; 2x13G HiGig between them ([board.md](board.md#two-chip-layout)). Native-Linux scans (2026-11-17) confirm 16 integrated copper PHYs and eight external octal PHYs on each unit.
 - Do not infer PHY or PoE-controller part numbers from the model name.
@@ -40,6 +41,7 @@ boot log, `/proc/bus/pci/devices`, `/proc/interrupts`, `swctrl port|sfp show`.
 - Front-panel **RJ45 "Console" port**, RS-232 levels (MAX3321 transceiver), Cisco-style: rollover RJ45→DB9 cable
   (or USB↔RJ45 console cable), 115200 8N1, no flow control ([US-48-500W QSG](https://dl.ubnt.com/qsg/US-48-500W_US-48-750W/US-48-500W_US-48-750W_EN.html)).
   No case opening or TTL adapter needed. Current adapter: PL2303 USB-RS232, local on Selwyn (`US48_HOST` unset).
+- Internal TTL UART: a 4-pin header on the main board edge beside the U2 (BCM53346) heatsink, silk `3.3` next to a pin-1 triangle (TidalPaladin/unifi-us48-repair board photos, `/vendors/ubiquiti/us-48-500w/photos/`). Pinout, refdes and which chip's UART it carries unknown. Where the MAX3321 sits (main board vs console daughter board) unresolved. No UART0 breakout or JTAG header found. MAX3321 limits the RJ45 path to 460800 (loady); a TTL tap would allow 1.5-3 Mbaud. Unconfirmed, no board work planned.
 - U-Boot `usw-v1.1.6.122-gd2310f3e` (was `usw-v1.1.4.115-g14af1ee6`); `loadaddr=0x01000000`,
   `ubntboot=bootm 0x01000000`; `tftpboot`, `bootm` present (no NIC, so `tftpboot` fails).
 - U-Boot contains `FATAL:Image is not RSA signed..Aborting` in the ubnt app only; plain `bootm` does not enforce it (our unsigned uImage boots, [uboot.md](uboot.md) §1).
@@ -58,6 +60,24 @@ boot log, `/proc/bus/pci/devices`, `/proc/interrupts`, `swctrl port|sfp show`.
 | 6 | `0x1ff0000` | 64 KiB | EEPROM (board identity) |
 
 Identical to upstream `bcm53340-ubnt-unifi-switch8.dts`.
+
+## Flash read and 4-byte mode (#20)
+
+- MX25L25635E (32 MiB): no extended-address register (datasheet v1.3, `/vendors/macronix/mx25l25635e/`); above 16 MiB needs EN4B (0xB7) or 4-byte opcodes. 4-byte mode shows in security register bit 2 (RDSCUR 0x2B), cleared by EX4B (0xE9), hardware reset, power-off. A reset (SP805, panic) while in EN4B leaves uboot-1's 3-byte reads wrong: board silent until power cycle.
+- uboot-2 `sf read` hang cause: `iproc_qspi.c bspi_set_flex_mode()` divided by `dummy.buswidth` = 0 for plain READ 0x03 -> `__div0` -> `hang()`. Fixed in uboot-port patch 0006: 3-byte mode kept at probe, EN4B only inside a read above 16 MiB, always left via EX4B (verified through RDSCUR), `sf scur` prints RDSR/RDCR/RDSCUR.
+- Verified 2026-11-13 (uboot-2 with 0006): `sf scur` 00 after probe; read at `0x1e0000` ok; read at `0x1ff0000` (EEPROM, above 16 MiB) ok, scur 0 afterwards, no aliasing; `reset` -> uboot-1 + stock boot, no power cycle.
+- Quad read, uboot-2 RAM build, 2026-11-14 (read-only; `scripts/u2_sfbench.py`, 14 MiB at slot `0x1e0000`, caches off): RDSR 0x40 (QE already 1), IO2/IO3 wired, crc32 of 64 KiB / 1 MiB / 14 MiB identical to 1-lane.
+
+| path (14 MiB) | time | rate |
+|---|---|---|
+| `sf read` quad (RAF FIFO) | 4.18 s | 3.5 MB/s |
+| `sf read` 1-lane (1 MiB) | 0.32 s | 3.26 MB/s |
+| BSPI window `cp.l 0x1c1e0000`, quad 0x6b | 2.59 s | 5.7 MB/s |
+| BSPI window `cp.l`, 1-lane 0x0b | 6.11 s | 2.4 MB/s |
+
+- `sf read` is CPU/AXI bound: `bspi_read_via_raf` does 2 uncached device reads per 32-bit word. Fix idea: memcpy from the BSPI window (below 16 MiB). `sf probe <hz>` sets only MSPI SPBR, not the BSPI read clock.
+- uboot-1 reads kernel0 at about 1.8 MB/s on every boot (uboot-2 `boot-flash`, 14.4 MB image: 8 s, 2026-11-14).
+- Linux read path: [core-bringup.md](core-bringup.md#flash-read-path-20-84-item-9).
 
 ## Stock firmware
 
@@ -82,6 +102,7 @@ swctrl / UniFi agent → libubnt → FastPath RPC (Unix datagram, /var/run/fastp
   - → No management network without the switch SDK; a Linux mgmt port needs switch init + CMIC DMA driver.
 - Internal CLI (FastPath, `(UBNT) >`, `enable`, `show environment`): `127.0.0.1:23`, paced input needed (`tmp/logs/stock_cli.log`, tool `scripts/stock_cli.py`). A second loopback listener `127.0.0.1:2222` exists, purpose unidentified (us48-20261112-155058.log:44185; `:23` at :44188).
 - `swctrl stp show` unsupported on 7.5.15.
+- No soft power-off: stock `northstar_poweroff` (`0xc0022ed4`) is one `b .`; `poweroff`/`halt` hang the CPU with PoE, fans and switch chips powered. No PMIC or power-enable GPIO known; only reset is wired (`northstar_restart`: DMU `0x1803f200` bit 1). True power-off = switched outlet.
 
 ## Backups
 

@@ -73,7 +73,7 @@ Options: `--a2-fw NAME`, `--no-a2` (a1 side only). Stop a soak early with Ctrl-C
 Stop = snapshot to `tmp/logs/pcie_freeze-<ts>.txt` (mismatch log, a2 struct, stats, trace0, dmesg, console tail), report, exit 2. Nothing is reloaded; a2 keeps running.
 - Data mismatch: any test `status=mismatch`, a2 `mismatch` / `y_mismatch` > 0, kernel mismatch log growth.
 - Link loss: `status=link`, `link_down` or `dl_inactive` increased, ssh unreachable twice (3 s apart) or stalled.
-- Die or LM75 >= 100 C (fans go to 100 % at die >= 110 C or LM75 >= 80 C, [fan.md](fan.md) quiet rule).
+- Die or LM75 >= 100 C (fans go to 100 % at die >= 95 C or LM75 >= 80 C, [fan.md](fan.md) quiet rule).
 - No temperature sensor readable for 3 cycles.
 - AER uncorrectable error.
 - a2 heartbeat not advancing for 3 cycles, or a2 struct gone.
