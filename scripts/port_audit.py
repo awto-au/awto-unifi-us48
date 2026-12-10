@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _ipreg  # noqa: E402
 from _cli import help_guard  # noqa: E402
 from lx import OPTS  # noqa: E402
+import hwdb  # noqa: E402
 
 LOG = Path(__file__).resolve().parent.parent / "tmp/logs/port_audit.log"
 NETS = [f"ge{i}" for i in range(1, 49)] + ["xe49", "xe50", "xe51", "xe52"]
@@ -39,7 +40,7 @@ GRAB = (
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--expect", default="ge1")
+    ap.add_argument("--expect", default=hwdb.lite().mgmt_netdev())
     a = ap.parse_args()
     expect = set(a.expect.split(","))
     cmd = GRAB.format(nets=" ".join(NETS), chips=" ".join(CHIPS))

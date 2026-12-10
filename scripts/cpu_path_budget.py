@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _ipreg  # noqa: E402
 from _cli import help_guard  # noqa: E402
 from lx import OPTS  # noqa: E402
+import hwdb  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 LOG = ROOT / "tmp/logs/cpu_path_budget.log"
@@ -28,7 +29,10 @@ BUSY_OTHER = ROOT / "tmp/board-busy-mgmt"
 BUSY_MINE = ROOT / "tmp/board-busy-budget"
 FILES = {"/tmp/pktblast": ROOT / "tmp/rootfs/tools-bin/pktblast",
          "/tmp/us48_costbench.ko": ROOT / "kernel/us48-costbench/us48_costbench.ko"}
-PAIRS = (("ge8", "ge17"), ("ge41", "ge32"))	# loop cables (scripts/cabling.json): unit 0, unit 1
+_DB = hwdb.lite()
+# loop cables (hwdb/board/ports.toml), TX first: unit 0 GPHY->octal end, unit 1 octal->GPHY end
+_LP = _DB.loop_pairs()
+PAIRS = ((_DB.netdev(_LP[0][1]), _DB.netdev(_LP[0][2])), (_DB.netdev(_LP[1][2]), _DB.netdev(_LP[1][1])))
 TEMP_STOP_MC = 105000
 # copper AN after admin up / netns move (#57 measured, x1.25) + 1 s ssh poll granularity; expiry = FAIL
 LINK_S = 6.5

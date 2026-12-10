@@ -17,12 +17,13 @@ import time
 from pathlib import Path
 
 import console
+import hwdb
 
 ROOT = console.ROOT
 STATUS = ROOT / "tmp/us48-status.json"
 PIDFILE = ROOT / "tmp/us48-watch.pid"   # written at start; `dev.py status` checks the process is alive
 LOG = ROOT / "tmp/logs/us48-watch.log"
-MACS = ("80:2a:a8:9c:da:d8", "02:75:73:34:38:01")   # stock, then mainline ge1 (locally administered)
+MACS = ("80:2a:a8:9c:da:d8", hwdb.mac(hwdb.lite().mgmt_front()))   # stock, then mainline mgmt port (locally administered)
 POLL_S = 0.1          # neighbour-table poll: cheap (/proc read), catches the MAC within 100 ms of any ARP
 PING_EVERY_S = 1.0    # ICMP to the last-known IP; 1 s keeps it off the switch CPU's back
 # Serial silence after a halt/panic line = board needs power; silence otherwise is just idle.

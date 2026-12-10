@@ -22,10 +22,11 @@ import _ipreg  # noqa: E402
 import _sfp_state  # noqa: E402
 from _cli import help_guard  # noqa: E402
 from lx import OPTS  # noqa: E402
+import hwdb  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 LOG = ROOT / "tmp/logs/port_scan.log"
-NEVER = {"ge1", "xe49"}  # management paths: never touched
+NEVER = {hwdb.lite().mgmt_netdev(), hwdb.lite().netdev(49)}  # management paths: never touched
 AUTONEG_LIMIT_S = 4.4
 POLL_S = 0.5
 

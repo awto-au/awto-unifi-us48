@@ -20,11 +20,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _ipreg  # noqa: E402
 from _cli import help_guard  # noqa: E402
 from lx import OPTS  # noqa: E402
+import hwdb  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 LOG = ROOT / "tmp/logs/xunit_throughput.log"
 LOCK = ROOT / "tmp/board-busy-mgmt"
-A, PA, B, PB = "ge8", "ge17", "ge32", "ge41"
+_DB = hwdb.lite()
+_LP = _DB.loop_pairs()  # loop cables (hwdb/board/ports.toml): unit 0, unit 1
+A, PA, B, PB = (_DB.netdev(f) for f in (_LP[0][1], _LP[0][2], _LP[1][1], _LP[1][2]))
 ST = "/tmp/xut"
 NS = {n: f"nsenter -t $(cat {ST}/{n}.pid) -n" for n in ("A", "B")}
 # copper AN after a netns move (measured, #57) x 1.25 + 1 s ssh poll granularity; expiry = FAIL
@@ -83,7 +86,7 @@ def teardown():
            f"kill $(cat {ST}/A.pid) $(cat {ST}/B.pid)", f"rm -f {ST}/*",
            f"ip addr flush dev {A}", f"ip addr flush dev {B}",
            f"ip link set {A} up", f"ip link set {B} up", f"brctl addif br0 {A}", f"brctl addif br0 {B}"]
-    log("teardown: " + sh("; ".join(c + " 2>&1" for c in cmd) + "; bridge link | grep -cE ' (ge8|ge32):'"))
+    log("teardown: " + sh("; ".join(c + " 2>&1" for c in cmd) + "; bridge link | grep -cE ' ({A}|{B}):'"))
 
 
 SNAP = ("cat /proc/stat | head -1; grep us48-cmic-dma /proc/interrupts | tr -s ' ' | cut -d' ' -f3 | tr '\\n' ' '; echo; "

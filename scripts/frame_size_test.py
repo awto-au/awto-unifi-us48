@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _ipreg  # noqa: E402
 from _cli import help_guard  # noqa: E402
 from lx import OPTS  # noqa: E402
+import hwdb  # noqa: E402
 
 LOG = Path(__file__).resolve().parent.parent / "tmp/logs/frame_size_test.log"
 
@@ -30,8 +31,8 @@ def sh(cmd, timeout=120):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--mtus", default="1500,1504,1508,1518")
-    ap.add_argument("--tx", default="ge8")
-    ap.add_argument("--rx", default="ge17")
+    ap.add_argument("--tx", default=hwdb.lite().netdev(hwdb.lite().loop_pairs()[0][1]))
+    ap.add_argument("--rx", default=hwdb.lite().netdev(hwdb.lite().loop_pairs()[0][2]))
     a = ap.parse_args()
     mtus = [int(x) for x in a.mtus.split(",")]
     LOG.parent.mkdir(parents=True, exist_ok=True)

@@ -14,7 +14,9 @@
 #include <linux/slab.h>
 #include <net/checksum.h>
 
-#define U0_CMIC		0x48000000	/* unit 0 CMIC (board DT) */
+#include "us48_hwdb.h"
+
+#define U0_CMIC		HW_CMIC0_BASE	/* unit 0 CMIC, hwdb */
 #define DMA_STAT	0x31150		/* read-only status, us48_cmic.h */
 #define RING		256		/* like RX_RING */
 #define BUF		2048		/* like BUF_SZ */
