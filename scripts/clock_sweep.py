@@ -154,7 +154,7 @@ def die_temps_linux() -> dict[int, float | None]:
             linux_schan(unit, "w", PVT_CTRL1, 1 << 31)
         r = linux_schan(unit, "r", PVT_RESULT)
         out[unit] = temp_c(r) if r is not None else None
-        if r is not None:
+        if r is not None and (r >> 22) & 0x3ff not in (0, 0x3ff):  # 0x3ff = tracker cleared, no sample yet (#215)
             PEAK[unit] = temp_c(r >> 22)
         log(f"u{unit} PVTMON RESULT={r if r is None else hex(r)} -> {out[unit]} C (peak code {r and (r >> 22) & 0x3ff})")
     return out
