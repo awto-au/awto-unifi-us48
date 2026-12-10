@@ -2,7 +2,7 @@
 # Default switch: ge2..ge48 + xe49/xe50 in one VLAN-unaware bridge br0, all ports up. ge1 stays the management port (#57).
 # Offload: both units in the ASIC; frames between units cross the HiGig stack link (us48_cmic_xe stack=1, docs/switchdev.md "Cross-unit bridges").
 # Off switch: /etc/us48-no-bridge (file exists) leaves every port standalone. SFP 1/2 (xe51/xe52) are not in the bridge (#195).
-# Admin-down list: /config/us48-ports-down (port names, whitespace-separated; e.g. the lab loop-cable ends). Still bridge members.
+# Solo list: /config/us48-ports-solo (port names, whitespace-separated; the lab loop-cable ends): admin up, NOT bridge members (private ASIC VLAN, no loop).
 # STP on (kernel 802.1D): an accidental loop cable blocks a port instead of storming; forward delay 4 s (floor 2 s) = ports forward ~8 s after link.
 
 [ -e /etc/us48-no-bridge ] && exit 0
@@ -14,7 +14,7 @@ brctl stp br0 on
 echo 1 > /proc/sys/net/ipv6/conf/br0/disable_ipv6
 ip link set br0 up
 n=0
-DOWN=" $(cat /config/us48-ports-down 2>/dev/null | tr '\n' ' ') "
+SOLO=" $(cat /config/us48-ports-solo 2>/dev/null | tr '\n' ' ') "
 for i in $(seq 2 48) xe49 xe50; do
 	case $i in
 	[0-9]*) p=ge$i ;;
@@ -22,9 +22,9 @@ for i in $(seq 2 48) xe49 xe50; do
 	esac
 	[ -d /sys/class/net/$p ] || continue
 	echo 1 > /proc/sys/net/ipv6/conf/$p/disable_ipv6
-	case "$DOWN" in
-	*" $p "*) echo "us48-bridge: $p admin down (/config/us48-ports-down)" > /dev/kmsg ;;
-	*) ip link set $p up ;;
+	ip link set $p up
+	case "$SOLO" in
+	*" $p "*) echo "us48-bridge: $p solo, up, not bridged (/config/us48-ports-solo)" > /dev/kmsg; continue ;;
 	esac
 	brctl addif br0 $p && n=$((n + 1)) || echo "us48-bridge: addif $p failed rc=$?" > /dev/kmsg
 done

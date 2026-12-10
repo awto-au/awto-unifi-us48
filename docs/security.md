@@ -24,7 +24,7 @@
 | 13 | low | Open listeners at boot: only dropbear tcp/22. lldpd listens on L2 (LLDP frames from every front port, privilege-separated to `_lldpd`) | `S20dropbear`, `S07us48-lldpd:12` | Accept. lldpd parses untrusted frames from all ports as root-forked parent + `_lldpd` child; restrict with `-I` list already; consider a port allow-list |
 | 14 | low | Dropbear: key-only, root only, port forwarding enabled (no `-j -k`), host key persisted in `/config` (jffs2, world-readable perms not enforced by script) | `S20dropbear:3-7` | Add `chmod 600` on the host key after `dropbearkey` (dropbearkey already writes 0600; verify). Add `-j -k` only if tunnels are not used by scripts. Two keys in `rootfs/authorized_keys` (dan@selwyn, claudia@selwyn): intended |
 | 15 | low | IP forwarding/rp_filter/redirect sysctls left at kernel defaults; STP on br0 but no BPDU guard / loop protection on edge ports (bridge blocks loops, but a rogue BPDU can retake the root) | `S06us48-bridge:10` | Set `bridge` root guard (`brctl`/`ip link set ... type bridge_slave guard on root_block on`) on edge ports if the unit is exposed to untrusted ports |
-| 16 | low | No `/config` integrity: jffs2 holds host key and `us48-ports-down`; anyone with serial/ssh can write it | `rc.sh:18-23` | Accept (root = full control) |
+| 16 | low | No `/config` integrity: jffs2 holds host key and `us48-ports-solo`; anyone with serial/ssh can write it | `rc.sh:18-23` | Accept (root = full control) |
 
 ## Boot chain
 
