@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""port_scan: bring every front port up at once, read link/speed/module/neighbour hints, put the ports back.
+"""cable_survey: bring every front port up at once, read link/speed/module/neighbour hints, put the ports back.
 
-Usage: scripts/port_scan.py [--apply] [--keep ge8,ge17]
+Usage: scripts/cable_survey.py [--apply] [--keep ge8,ge17]
 - Dry run unless --apply. ge1 and xe49 (management paths) are never touched. Ports that were up before stay up.
 - Every port is in its own private ASIC VLAN (docs/switchdev.md), so no frames cross between ports; no bridge, no IPv4.
 - Steps: snapshot admin state -> `ip link set up` on all other ports -> poll carrier until every port settled or
   the autoneg limit -> read carrier/speed/duplex, copper partner modes, SFP module ID + DDM (ethtool -m), IPv6 neighbours
   per port, rx/tx counters -> set the ports we raised back down (always, also on error).
 - Autoneg limit 4.4 s = 1.25 x 3.49 s (slowest relink measured, #133 copper_admin_test); polled every 0.5 s.
-- Output: markdown table on stdout + tmp/logs/port_scan.log. Board address from _ipreg (override US48_IP_US48_BOOT).
+- Output: markdown table on stdout + tmp/logs/cable_survey.log. Board address from _ipreg (override US48_IP_US48_BOOT).
 """
 import argparse
 import re
@@ -25,7 +25,7 @@ from lx import OPTS  # noqa: E402
 import hwdb  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-LOG = ROOT / "tmp/logs/port_scan.log"
+LOG = ROOT / "tmp/logs/cable_survey.log"
 NEVER = {hwdb.lite().mgmt_netdev(), hwdb.lite().netdev(49)}  # management paths: never touched
 AUTONEG_LIMIT_S = 4.4
 POLL_S = 0.5

@@ -911,7 +911,7 @@ Tags: C = source/stock trace/live read, I = inferred. SDK = OpenBCM 6.5.16 (`sdk
 - Laser: TX_DISABLE belongs to the sfp module (DT `tx-disable-gpios`); a rejected module stays in sfp.c `SFP_MOD_ERROR`, TX never enabled. The driver has no laser control of its own.
 - Not detected: power class above the cage limit (kernel log only), TX_FAULT / LOS.
 - No cage presence GPIO (`moddef0` unknown): state stays `none`.
-- Tools: `scripts/_sfp_state.py`; `port_scan.py` (note column), `health_check.py` (`sfp:xeN`, WARN on unsupported/fault), `sfp_1g_test.py` and `sfp_loop_test.py` (stop with the reason instead of waiting for carrier).
+- Tools: `scripts/_sfp_state.py`; `cable_survey.py` (note column), `health_check.py` (`sfp:xeN`, WARN on unsupported/fault), `sfp_1g_test.py` and `sfp_loop_test.py` (stop with the reason instead of waiting for carrier).
 
 ### 17.1 SFP change watch (#147, module param `sfp_watch`, default 1, 0444)
 
