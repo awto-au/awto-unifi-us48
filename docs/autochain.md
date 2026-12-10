@@ -155,6 +155,13 @@ Cold power-cycle x2, t0 = relay ON call (normal profile, quiet off, a1 at 1000 M
   - The Linux `us48_cmic` unit 0 probe runs `bcm_hr2_u0_cold_init` (guarded on the SBUS ring map) + `bcm_hr2_dma_init` (RX credit pulse after the EP reset), then the normal bring-up. A chip awto-uboot already initialised is left alone.
   - Board 2026-11-16 (#34, gaps cut, normal profile, cold x2): `us48-net: done` +8.52 / +8.65, ping+ssh +14.7 / +15.2. `L2X` readable at 0, 0x1fff, 0x2000, 0x3fff, 0x7fff, parity regs and `ING_HW_RESET_CONTROL_2` 0 (`scripts/chip_health.py`). awto-uboot TFTP 8.5 MB crc matches host.
   - Warm path (awto-uboot ping/TFTP, then `us48boot`) FAILS: ge1 up, RX counts, TX stuck (see mainline.md Module reload).
+- Unit 0 cold-init profile (#34, offline from `bcm_cmic_hr2_init_data.h`, 24495 ops): 603 delay entries x 10 ms = 6.03 s; replay ops at ~112k ops/s (#80) = ~0.22 s; DONE polls a few ms. The 10 ms entries are the generator's blanket delay on every trace seq gap >= 8 (software pacing in stock).
+  - Kept (cat `0xff`, 4 hardware waits): `TOP_SOFT_RESET_REG` after `0xf7fd8` and after `0xfffff`, `TOP_SOFT_RESET_REG_2` after `0x3f00` (PLL lock), `TOP_MISC_CONTROL_1` before pipe reset; coded 9 ms (stock 10 ms minus 10 %, no datasheet figure).
+  - 599 gaps are cat `0xfe`, skipped by default; `us48_init_gaps=1` (awto-uboot env) or module param `gaps=1` restores 603 x 10 ms. Failure bisect: add the needed gap class to `HW_WAIT` in `gen_bcm_hr2_init.py`.
+  - Not done: unit 0 minimum list (`select_min` is u1-specific).
+- Remaining after the cut (2026-11-16 table above): shell prompt +8.7 s, ssh +14.7 s = ~6 s after the prompt: GPHY AN 3.1 s, then sw1 STP ~5 s (sw1 side). Cold init itself costs ~0.3 s; temperature after boots die0 84-88 C, die1 70-76 C.
+- Serial image load (retired, 2026-11-14): `dev.py flash-kernel0` YMODEM 10.2 MB at 460800 baud = 16.4 KiB/s (~10.4 min), ACK-latency bound (1 KiB block + ACK ~60 ms through the tio socket and network hop; line rate ~45 KiB/s). Serial loads banned; TFTP only.
+- Kernel image trim (#64): 14.4 -> 10.2 MB (us48_defconfig).
 - Board 2026-11-16 (f4ce402, quiet fan rule, a2 cpu_mhz 1600; #88): normal profile; cold x2: ssh port +13.6 / +14.0 s, awto-uboot fan level 0 on both groups, Linux pwm1 128.
 
 ## Reset recovery with the CMIC DMA running (#167, #159)

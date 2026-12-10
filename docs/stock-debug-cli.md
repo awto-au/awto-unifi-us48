@@ -37,6 +37,10 @@ Reversed from the Ghidra export of `switchdrvr`; live-checked on stock 2026-11-1
 - `swctrl` functions: `port poe env mac sfp led vlan lldp relay`; `swctrl gpio show [pin N]`, `swctrl led set on|off`, `swctrl relay dc1_present on|off`, `swctrl env show`, `swctrl fan diagnostic`. Not tried. C (usage strings, ubntbox `0x155314..`)
 - ubntbox applets (`ubntbox` `0x14e510`): `ubntconf cfgmtd fwupdate.real factorytest nettool trace coredump sysmon sysmon_ctrl poed egtool hwcheck swctrl fwutil utermd oopsdump bootsel crash-test`. `factorytest`/`hwcheck`/`egtool` bodies not yet read. C (names)
 
+- Board table in `switchdrvr`: 10 descriptors from `0x1d8bb68`, stride `0x1a8`; ids `0xb3440003..7`, `0xb3430001/2`, `0xb3460001`, `0xb3420001/2`; all share hal vtable `0x5fb318/0x5fb3cc/0x5e3c18`. C
+- SDK board drivers linked in: `pca9534`/`pca9555`, `ads1015` ADC (`ads1015_adc_value_get`, used by `sys_power` on other board classes). C
+- Unknown: bodies of `factorytest`/`hwcheck`/`egtool`; who sets the admin flag (session + 300); meaning of `ledtest white`. `ubntdiag` not tried (needs admin session).
+
 ## `procmgr` debug flags and modes
 - Options: `-diag`, `-gdb <addr>` (runs `/usr/bin/gdbserver <addr> switchdrvr`), `-valgrind` (`/bin/valgrind/valgrind`, log `/var/run/fastpath/valgrind.log`), `-console`. None of gdbserver, valgrind, `/bin/utelnetd` exist in the stock rootfs. C
 - Flag files under `/var/run/fastpath/debug-flags/`: `telnetd-port`, `telnetd-root-password`, `set-passwd` (script feeding `passwd`), `lxsh-telnetd-port` (`lxshutelnetd_init`; args I: `/bin/utelnetd -p N -l/bin/sh -ilo` from adjacent strings). `procutil`/`libproc_libs` read `devshell-<pid>` and `mem-dump-<pid>` in the same dir (`pm`, `mem`, `devshell`, `stack-trace` are all `procutil` symlinks). `syncdb` reads `PROCTEST`, `PROC_MAX_MEM`, `PROC_SYSLOG_COUNT`. C

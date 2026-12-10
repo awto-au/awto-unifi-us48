@@ -106,3 +106,19 @@ swctrl / UniFi agent → libubnt → FastPath RPC (Unix datagram, /var/run/fastp
 - Minimal bring-up: BMCR = 0x1340 (clear power-down, AN enable, restart AN, FD) on internal bus 0 PHY 19 -> link up in ~5 s, partner ability 0x4de1 (100BASE-TX FD) = the camera on front 40. So front 40 = internal bus 0 address 19; the 16 integrated GPHYs (1-4, 6-9, 11-14, 16-19) are most likely fronts 25-40 in order, the octal PHY (external bus 0, 20-27) fronts 41-48 (I, only 19 verified). C (19), I (rest)
 - Stock (swctrl, same day): port 1 up 1G, port 40 up 100M, port 49 up 10G (DAC to sw1 lan3), 50-52 down.
 - SFP cage inventory (`swctrl sfp show`; modules hot-swapped between captures): 49 CISCO-JPC `P3410UD05000-1` DAC; 50 FS `SFP-10GSR-85` 10GBase-SR; 51 CISCO-FINISAR `GLC-SX-MM` (swctrl prints 10GBase-LR, wrong for an SX part), later AVAGO `AFBR-57F5AMZ-E3` (compliance Unknown); 52 FS `SFP-10GSR-85`. us48-20261113-132714.log:6977-6979 (49, 51 only), us48-20261113-212632.log:9-12, us48-20261113-213759.log:8-11.
+
+## Offload engines on the HR2 die (#29, regdb `regdb/hr2_regs.tsv`, 2026-11-15; presence C, function I, nothing run on board)
+- Each unit has its own copy (same die).
+- PL330 DMA-330 at `0x18020000` (CR0 +0xe00), 8 channels, IDM wrapper `dmac_idm.RESET_CONTROL` (`0x18114800`) resets to 1 (held in reset): release before use (9fb3678, #84). Upstream `pl330` (dmaengine). C
+- RNG at `0x18033000`: iProc/NSP layout (CTRL +0, STATUS +4, DATA +8), served by `bcm2835-rng` (`brcm,bcm-nsp-rng`). Not RNG200 (`iproc-rng200` wants FIFO at +0x20). C
+- PKA at `0x1803a000` (control/status, data in/out, SCA LFSR seed): RSA/ECC modular math; no upstream driver known. C (regs), I (function)
+- AMAC (GMAC0) at `0x18022000`: upstream `bgmac`; not wired on this board as far as known, stock never uses it ([prior-art.md](prior-art.md) chip family).
+- Absent (no regdb registers): symmetric crypto (no SPU/AES/SHA), RAID/XOR (only BSPI flash-read scrambling), general CRC engine (CRC only per frame in the MACs). A9 (ARMv7) has no CRC32/crypto instructions and no NEON/VFP on this SKU. C
+- Switch side (CMIC): packet DMA (in use), table DMA / SLAM and FIFO DMA for tables and counters.
+- Full per-block map: [hwdb-map.md](hwdb-map.md) (generated from `hwdb/`).
+
+## Bus fuzz scope (#31, Dan 2026-11-15)
+- Reads: per device found, every register offset (0x00-0xff, 16-bit pointer where the part has one): which answer, constant vs changing, diff against datasheet and stock traffic. SPI read-capable chips: read opcodes only (flash JEDEC/SFDP/status/OTP read side).
+- Write-only board-IO chains (fan/LED/PoE mode) are capture-only.
+- Writes: never on BCM59111, SPI flash, EEPROM partition, SFP modules, fan/PoE chains without a per-device OK from Dan. Default-allowed only on scratch targets (a2/unit 1 local blocks, no external effect) and registers fully read-back-visible and reversible.
+- Scan results so far: unit 0 I2C [board.md](board.md) "Mainline scan"; MDIO both units board.md + above; unit 1 SMBus, MSPI JEDEC, UART, pinmux decode, ChipcommonB I2C (hangs `i2cdetect`, pads unrouted) not done.

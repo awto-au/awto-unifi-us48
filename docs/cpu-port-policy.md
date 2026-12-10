@@ -60,6 +60,8 @@ With g unknown, the two values in the table above give:
 | 1-3 (24, 47) | 192 kbit/s (24 kB/s) / 12 KB | 1.5 Mbit/s (192 kB/s) / 96 KB (about 63 frames) |
 
 - Measured TFTP to CPU ~185 KiB/s (#34), about 130 frames/s.
+- Meter zeroed (`cpu_meter_off`, `common/bcm-cmic/bcm_cmic_hr2.c`; 2026-11-14, awto-uboot TFTP on ge1, 8,503,497 B, blocksize 1468, one pass, crc matches host): window 1 45 s -> 1.47 s server-side (2.7 s at board incl. crc, 3.1 MiB/s); window 8 0.75 s (11 MiB/s); window 16 0.68 s. Build default `CONFIG_TFTP_WINDOWSIZE=8` (RX ring 32). Frame spacing before: ~7.8 ms (ACK to next data frame 6.6 ms); after: send to rx 102 us (1 MB, 0.22 s). Same fix applies to Linux ge1 (shared core).
+- Earlier window > 1 stalls were this limiter plus start-up ARP; cold-start TFTP failures were the first RRQ lost (link wait, sw1 STP, ARP), `dev._u2_tftp` pings first (up to 12 s).
 - 130 frames/s x 1514 B = 1.58 Mbit/s. g=3 on cos1-3 gives 1.54 Mbit/s = 127 frames/s at 1514 B. Match within 3 %.
 - g=0 gives 24 kB/s, which does not match the measurement.
 - So: cos1-3 at g=3 explains ~130 frames/s (I). Granularity is inferred from this fit, not read from the chip.
