@@ -25,7 +25,6 @@ LOAD_EN = 0x000c0000
 
 
 def main() -> int:
-    help_guard(__doc__)
     mdiv = int(sys.argv[1])
     if not 8 <= mdiv <= 255:
         sys.exit(f"mdiv {mdiv} outside the 8-bit field / sane range 8..255")
@@ -47,4 +46,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    help_guard(__doc__)
     sys.exit(main())

@@ -17,10 +17,10 @@ ROOT = Path(__file__).resolve().parent.parent
 LOG = ROOT / "tmp/logs/lx.log"
 HOST = os.environ.get("US48_LX_HOST") or _ipreg.ip("us48-boot")	# ip-registry us48-boot; override when ge1 is down (e.g. us48-br0)
 # connect 8 s: dropbear banner took >3 s once on the debug kernel; expiry = ssh rc 255
+_NIC = os.environ.get("US48_SSH_NIC")  # pin ssh to one host NIC when the default route's link to the board is down
 OPTS = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
-        "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=8"]
-if os.environ.get("US48_SSH_NIC"):  # pin ssh to one host NIC when the default route's link to the board is down
-    OPTS += ["-o", f"ProxyCommand=python3 {Path(__file__).parent}/ssh_via_nic.py {os.environ['US48_SSH_NIC']} %h %p"]
+        "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=8"] + (
+    ["-o", f"ProxyCommand=python3 {Path(__file__).parent}/ssh_via_nic.py {_NIC} %h %p"] if _NIC else [])
 
 
 def main() -> int:

@@ -40,7 +40,6 @@ def ssh(cmd: str) -> subprocess.CompletedProcess:
 
 
 def main() -> int:
-    help_guard(__doc__)
     if "--from-uboot" in sys.argv:
         subprocess.run([sys.executable, str(ROOT / "scripts/dev.py"), "send", "us48boot", "3"])
     t0 = time.monotonic()
@@ -72,4 +71,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    help_guard(__doc__)
     sys.exit(main())

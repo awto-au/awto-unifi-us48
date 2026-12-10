@@ -16,6 +16,8 @@ import sys
 import time
 from _cli import help_guard  # noqa: E402
 
+help_guard(__doc__)
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LOG = ROOT / "tmp/logs/us48_power.log"
 VENV_PY = os.environ.get("US48_RELAY_PY", "/mnt/2tb/git/awto-terminal/.venv/bin/python")
@@ -83,7 +85,6 @@ def off_checked() -> int:
 
 
 def main() -> int:
-    help_guard(__doc__)
     try:
         import aioesphomeapi  # noqa: F401
     except ImportError:

@@ -503,7 +503,6 @@ def wd_scenarios(image, power):
 
 
 def main():
-    help_guard(__doc__)
     LOG.parent.mkdir(parents=True, exist_ok=True)
     LOG.write_text("")
     img = FW / "bcm59111-awto.bin"
@@ -554,4 +553,5 @@ def main():
 
 
 if __name__ == "__main__":
+    help_guard(__doc__)
     sys.exit(main())

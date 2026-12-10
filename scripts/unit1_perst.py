@@ -39,7 +39,6 @@ ls /sys/class/net | tr '\n' ' '; echo
 
 
 def main() -> int:
-    help_guard(__doc__)
     LOG.parent.mkdir(parents=True, exist_ok=True)
     script = BOARD + ("" if "--no-rescan" in sys.argv else RESCAN)
     with LOG.open("a") as log:
@@ -55,4 +54,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    help_guard(__doc__)
     sys.exit(main())
