@@ -66,6 +66,15 @@ config US48_AXI_MHZ
 	  400 = GENPLL ch3 mdiv 5 from SRAM (needs US48_SRAM_CLK_GENPLL); the image's DT APB/UART rate follows.
 	  Linux needs a DT with apb 100 MHz too (scripts/image_apb.py). docs/clocks.md E5, #17.
 
+config US48_DDR_MHZ
+	int "DDR clock at early init: 667 (as entered, no change) or 800 (SRAM fixup, ddr_fixup.c)"
+	default 667
+	range 667 800
+	help
+	  800 = DRAM into self-refresh, XGPLL + PHY PLL relock, 1600 timings and the board-trained shmoo values
+	  replayed, all from SRAM (#217, docs/ddr-fixup.md). Any failure restores 667 and the boot continues.
+	  Skipped when DDR is already at 800. Other values: build error.
+
 config US48_CPU_REENTRY
 	bool "Entered with the A9 already switched up (RAM-boot variants chained from a fast awto-uboot)"
 	default n

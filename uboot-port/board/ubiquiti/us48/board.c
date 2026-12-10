@@ -18,6 +18,7 @@
 #include <asm/io.h>
 #include <asm/pl310.h>
 #include "us48_sram_clk.h"
+#include "us48_ddr.h"
 #include "us48_fan.h"
 #include "us48_pcie.h"
 
@@ -166,6 +167,10 @@ static int __maybe_unused us48_axi_switch(int mhz)
 					      apb);
 }
 
+#if CONFIG_US48_DDR_MHZ != 667 && CONFIG_US48_DDR_MHZ != 800
+#error "US48_DDR_MHZ must be 667 or 800"
+#endif
+
 /* Before timer_init: the global timer reads its rate from periph_clk (below) once at probe */
 int board_early_init_f(void)
 {
@@ -173,6 +178,8 @@ int board_early_init_f(void)
 
 	if (IS_ENABLED(CONFIG_US48_FAN))
 		us48_fan_early();
+	if (!IS_ENABLED(CONFIG_US48_A2))	/* a2 has no DDR controller of its own */
+		us48_ddr_fixup(CONFIG_US48_DDR_MHZ, us48_arm_hz() / 2);	/* first: the clock sections below assume a settled DDR */
 	if (CONFIG_US48_AXI_MHZ != 200)
 		us48_axi_status = us48_axi_switch(CONFIG_US48_AXI_MHZ) ?: 2;
 	if (mhz == 400 || mhz == 100) {	/* 400 = unit 0 as entered, 100 = unit 1 power-on rate: no change */
@@ -211,6 +218,8 @@ int board_init(void)
 
 	printf("cpu: US48_CPU_MHZ=%d status=%d ARM=%lu MHz PERIPHCLK=%lu MHz\n", CONFIG_US48_CPU_MHZ,
 	       us48_cpu_status, hz / 1000000, hz / 2000000);
+	if (!IS_ENABLED(CONFIG_US48_A2))
+		us48_ddr_report();
 	if (us48_cpu_status < 0)
 		printf("cpu: switch refused/failed (%d), staying at 400\n", us48_cpu_status);
 	if (CONFIG_US48_AXI_MHZ != 200)

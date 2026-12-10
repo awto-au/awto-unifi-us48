@@ -39,6 +39,7 @@
 - [cpu-sweep.md](cpu-sweep.md): A9 clock sweep under Linux (#17)
 - [sram-clock-switch.md](sram-clock-switch.md): SRAM-resident clock switch with rollback (#17)
 - [ddr.md](ddr.md): DDR3 shmoo, boot behaviour, clock headroom (#55)
+- [ddr-fixup.md](ddr-fixup.md): DDR 667 -> 800 SRAM fixup in awto-uboot (#217)
 - [sram.md](sram.md): on-chip memory (SRAM, L2-as-RAM, ROM)
 - [core-bringup.md](core-bringup.md): core SoC bring-up (#84)
 
