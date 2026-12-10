@@ -6,6 +6,7 @@
  */
 
 #include <command.h>
+#include <linux/string.h>
 #include <linux/errno.h>
 #include <linux/delay.h>
 #include <time.h>
@@ -50,7 +51,7 @@ static struct bcm_cmic_unit unit1 = { .base = (void __iomem *)CONFIG_BCM_CMIC_UN
 static bool unit1_ok;
 
 /* One frame to the chain selected by A = 1 (unit 0 GP0) and B = group (unit 1 GP0); bytes 1-6 = 0xaa: every port field 2 = 802.3 (stock, docs/poe.md 6; never field 1 = passive 24 V) */
-static int fan_frame(int group, u8 level, struct us48_fan_rb *rb)
+static int fan_frame(int group, u8 byte0, struct us48_fan_rb *rb)
 {
 	void __iomem *m = unit0.base + MSPI;
 	void __iomem *g0 = unit0.base + GP, *g1 = unit1.base + GP;
@@ -70,7 +71,7 @@ static int fan_frame(int group, u8 level, struct us48_fan_rb *rb)
 	writel(1, m + 8);
 	writel(1, m + 12);
 	for (i = 0; i < 7; i++) {
-		writel(i ? 0xaa : level << 4, m + 0x40 + 8 * i);
+		writel(i ? 0xaa : byte0, m + 0x40 + 8 * i);
 		writel(i < 6 ? 0x80 : 0, m + 0x140 + 4 * i);
 	}
 	writel(0, m + 0x10);
@@ -96,7 +97,7 @@ static int fan_frame(int group, u8 level, struct us48_fan_rb *rb)
 static int fan_group(int group, u8 level, bool quiet)
 {
 	struct us48_fan_rb rb;
-	int ret = fan_frame(group, level, &rb);
+	int ret = fan_frame(group, level << 4, &rb);
 	int ok = !ret && rb.tx[0] == (u32)level << 4 && rb.tx[1] == 0xaa && rb.tx[2] == 0xaa && rb.tx[3] == 0xaa &&
 		 rb.tx[4] == 0xaa && rb.tx[5] == 0xaa && rb.tx[6] == 0xaa && rb.endqp == 6 && (rb.a_out & 1) == 1 && (rb.b_out & 1) == (u32)group &&
 		 (rb.a_oe & 1) && (rb.b_oe & 1);
@@ -284,7 +285,7 @@ static int early_ret __section(".data") = 1;
 void us48_fan_early(void)
 {
 	if (!IS_ENABLED(CONFIG_US48_STOCK_NO_U1))
-		early_ret = fan_frame(-1, CONFIG_US48_FAN_BOOT_LEVEL, &early_rb);
+		early_ret = fan_frame(-1, CONFIG_US48_FAN_BOOT_LEVEL << 4, &early_rb);
 }
 
 /* Called once from board_init (console up): probe unit 1, boot level on both groups, temps, 100 % only on an emergency */
@@ -330,6 +331,19 @@ static int do_fan(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
 	ulong level;
 	char *end;
 
+	if (argc == 3 && !strcmp(argv[1], "raw")) {	/* byte 0 as given, both groups: fan-off search (#115) */
+		struct us48_fan_rb rb;
+		int g, r = 0;
+
+		level = simple_strtoul(argv[2], &end, 0);
+		if (*end || level > 0xff)
+			return CMD_RET_USAGE;
+		for (g = unit1_ok ? 1 : 0; g >= 0; g--) {
+			r |= fan_frame(g, level, &rb);
+			printf("fan: group %d raw byte0 0x%02lx SPIF %d tx %02x\n", g, level, rb.spif, rb.tx[0]);
+		}
+		return r ? CMD_RET_FAILURE : CMD_RET_SUCCESS;
+	}
 	if (argc == 1) {
 		lm75_show(&hot);
 		pvt_show("unit 0", &unit0, &hot);
@@ -343,6 +357,7 @@ static int do_fan(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
 	return fan_all(level) ? CMD_RET_FAILURE : CMD_RET_SUCCESS;
 }
 
-U_BOOT_CMD(fan, 2, 0, do_fan, "fan preset (both switch chips) / temperatures",
+U_BOOT_CMD(fan, 3, 0, do_fan, "fan preset (both switch chips) / temperatures",
 	   "<0-3>  - 0 = 50 %, 1 = 70 %, 2 = 90 %, 3 = 100 % (no off); prints the frame readback\n"
+	   "fan raw <byte0> - byte 0 as given (bits 5:4 = level), both groups, no checks\n"
 	   "fan      - print LM75 and PVTMON temperatures");
