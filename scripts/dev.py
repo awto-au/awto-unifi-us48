@@ -443,7 +443,7 @@ def _serial_reboot(s: console.Session) -> bool:
 
 # Remote power for the US-48: an ESPHome relay in the mains feed, switch entity "relay" (ON = board powered), the
 # same REST API as awto-tl-st1008f/scripts/switch_power.py. Set US48_RELAY=<host[:port]>.
-# No relay is wired to the US-48 (Dan 2026-12-09, #210; so-th-1 is not it): unset = manual power-cycle.
+# US-48 mains relay = so-th-1 via scripts/us48_power.py (native ESPHome API, #213); this REST path stays unset.
 # Off -> on gap 30 s (Dan 2026-12-08). Relay POST/GET is a LAN call answered in ms: 5 s.
 RELAY_GAP_S = 30.0
 RELAY_HTTP_S = 5
