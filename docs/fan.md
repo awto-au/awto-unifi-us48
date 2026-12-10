@@ -78,9 +78,9 @@ CMIC unit 0 MSPI @ AXI `0x48001500`. Captured after `swctrl fan set level N`; di
 - `kernel/us48-fan`: module param `level` (default 0) = floor in automatic mode (thermal governor asks 0 with no trip active, so the driver keeps max(req, level)); `quiet` default 1. Both writable at runtime. `pwm1_enable=1` manual overrides the floor.
 - Quiet rule = `US48_FAN_BOOT_LEVEL=0` + `us48_fan.level=0 us48_fan.quiet=1`:
   - level 0 (50 %, no off) at boot and on failure; sensor failure or bogus value (outside -40..150 C) stays at 0, log once per minute in Linux.
-  - Emergency: die (PVTMON) >= 110 C ([clock-audit.md](clock-audit.md)) or any LM75 >= 80 C -> 100 %; back to 0 at die <= 100 C and LM75 <= 70 C.
-  - awto-uboot `fan.c` `FAN_QUIET` 1 (die trip 110 C, read failures stay at the boot level); 0 = pre-2026-11-15 policy (die >= 100 C or any read failure = 100 %).
-  - DT thermal zones (`mainline/0013`): LM75 trip 80 C hysteresis 10 C; die trip 110 C hysteresis 10 C.
+  - Emergency: die (PVTMON) >= 95 C (Dan 2026-12-10, #117; rating in [clock-audit.md](clock-audit.md)) or any LM75 >= 80 C -> 100 %; back to 0 at die <= 85 C and LM75 <= 70 C.
+  - awto-uboot `fan.c` `FAN_QUIET` 1 (die trip 95 C, read failures stay at the boot level); 0 = pre-2026-11-15 policy (die >= 100 C or any read failure = 100 %).
+  - DT thermal zones (`mainline/0013`): LM75 trip 80 C hysteresis 10 C; die trip 95 C hysteresis 10 C.
 - `us48_fan` read-only sysfs on the spi device (`/sys/bus/spi/drivers/us48_fan/spi*/`): `wire_level` = last level acked by `spi_write` (-1 after a failed frame), `frame_errors` = failed frames since probe. The MSPI is write-only, so this is the driver's view, not a read-back from the chain (health line + `us48-selftest`, [selftest.md](selftest.md)).
 - `us48-fand` is deleted; emergency escalation exists in awto-uboot (boot time) and in `us48-fan`.
 - Board check 2026-11-15: cold awto-uboot prints `level 3 (100 %)` on both groups (tx byte 0 = 0x30); Linux `pwm1` 255, `pwm1_enable` 2.
@@ -116,14 +116,14 @@ Policy is in the DT thermal zones, no daemon. Modules are loaded by `us48-therma
 | GP pins | `kernel/us48-cmic-gpio` | 4-pin gpio-chip per unit (unit 0 platform MMIO, unit 1 aux over BAR2, link-checked) |
 | Board IO | `kernel/us48-boardio` | owns the MSPI chains: lock, select pins (read back before each frame), `us48_mspi_frame()`; PoE LEDs ([leds.md](leds.md#poe-leds-kernelus48-boardio-26)). Loaded before `us48_fan` (symbol dependency) |
 | Fan | `kernel/us48-fan` | SPI client (DT node with the select-gpios; attaches the board IO): hwmon `pwm1` (127/179/230/255 = 50/70/90/100 %) + `pwm1_enable` (1 manual, 2 thermal), cooling device `us48-fan` states 0-3. Frames byte-identical to 9480d5c: `scripts/mspi_frame_check.py` |
-| DT | `mainline/0013` | `thermal-zones`: LM75 trip 80 C active, hysteresis 10 C; die trip 110 C, hysteresis 10 C (quiet rule); maps `<&fan 3 3>`; step_wise |
+| DT | `mainline/0013` | `thermal-zones`: LM75 trip 80 C active, hysteresis 10 C; die trip 95 C, hysteresis 10 C (quiet rule); maps `<&fan 3 3>`; step_wise |
 
 Every temperature source in Linux (#21; `scripts/sensors_test.py` lists them):
 
 | Source | Driver | hwmon name / label | Thermal zone (fan policy) |
 |---|---|---|---|
 | LM75 x4 (`0x48..0x4b`, mux ch 6) | upstream `lm75` | `lm75` / `TEMP-1..4` (DT `label`) | `lm75-48/49/4a/4b`, 80 C trip |
-| Die, both chips | `kernel/us48-pvtmon` | `die0`, `die1` (zone name) | `die0`, `die1`, 110 C trip |
+| Die, both chips | `kernel/us48-pvtmon` | `die0`, `die1` (zone name) | `die0`, `die1`, 95 C trip |
 | BCM59111 x12 (reg `0x2c`, mux ch 4/5) | `kernel/bcm59111` (read-only hwmon; PSE part = #26) | `bcm59111` / `PoE-01..12` | none: no documented fan policy (stock only shows alert limits, board.md), quiet rule unchanged |
 | SFP modules with DDM | upstream `sfp` | `sfp_49..sfp_52`: temp, vcc, bias, TX/RX power | none |
 

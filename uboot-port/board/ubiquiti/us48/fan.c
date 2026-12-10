@@ -2,7 +2,7 @@
 /*
  * US-48 fans: 7-byte MSPI board-IO frame per switch chip (docs/fan.md, docs/board.md MSPI section).
  * Presets only (level 0..3 = 50/70/90/100 %), no off, no tach. Boot level = US48_FAN_BOOT_LEVEL (default 3 = 100 %, docs/fan.md);
- * with level 0 (quiet rule) 100 % only for a die >= 110 C or an LM75 >= 80 C. FAN_QUIET 0 = old policy.
+ * with level 0 (quiet rule) 100 % only for a die >= 95 C or an LM75 >= 80 C. FAN_QUIET 0 = old policy.
  */
 
 #include <command.h>
@@ -28,7 +28,7 @@
 #define FAN_QUIET	1			/* 0 = pre-2026-11-15 policy: die >= 100 C or any read failure = 100 % */
 #define BOARD_HOT	800			/* LM75 >= 80 C: 100 % */
 #define PVT_POLLS	10
-#define DIE_HOT		(FAN_QUIET ? 1100 : 1000)	/* PVTMON steady-state rating 110 C (docs/clock-audit.md) */
+#define DIE_HOT		(FAN_QUIET ? 950 : 1000)	/* 95 C = 110 C steady-state rating minus margin, Dan 2026-12-10 (#117) */
 
 /* iProc SMBus master in the unit 0 CMIC (docs/board.md I2C); register layout = i2c-bcm-iproc.c */
 #define SMB_CFG		0x00
