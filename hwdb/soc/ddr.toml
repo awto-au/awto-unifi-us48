@@ -8,6 +8,7 @@ unit = 0
 desc = "DDR3 controller, Synopsys Denali DENALI_CTL_NN at 4-byte stride"
 src = "D-Link HR2 socregs.h DDR_DENALI_CTL_00 = 0x18010000; regdb DDR_DENALI_CTL_*; docs/ddr.md"
 conf = "C"
+note = "Unit 1 (axi1): inert, reads 0 (DDR_S1/S2_IDM_RESET_CONTROL = 1, DDR unused); not an error, exclude from reset validation (docs/hwdb.md, #92). Unit 0 values are live trained config, not regdb reset"
 
 [block.ddr_ctl.reg.CTL]
 offset = 0x0
@@ -25,6 +26,7 @@ unit = 0
 desc = "DDR PHY control regs (+0x000..0x0ff) and word lane 0 (+0x200..0x3ff)"
 src = "D-Link HR2 socregs.h DDR_PHY_CONTROL_REGS_REVISION = 0x18010800; regdb DDR_PHY_*; docs/ddr.md"
 conf = "C"
+note = "Unit 1 (axi1): inert, reads 0 (#92); unit 0 holds live trained values"
 
 [block.ddr_phy.reg.REVISION]
 offset = 0x000

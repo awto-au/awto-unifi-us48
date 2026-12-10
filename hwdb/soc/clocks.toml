@@ -138,6 +138,7 @@ base = 0x1803fc00
 size = 0x20
 unit = 0
 desc = "GENPLL (iProc wrap): VCO 25 x 80 = 2000 MHz; ch3 = AXI (mdiv 10 = 200 MHz); APB = AXI/4 = 50 MHz. Unit 1 power-on: AXI 400 / APB 100, locked, FAST_LOCK 0, CTRL3 0xa7"
+note = "0x1803fc10 (CTRL4) and 0x1803fc14 (CTRL5) abort (DFSR 0x1008) on both units, both states: nothing behind them, never access (#96)"
 src = "docs/clocks.md Clock tree; docs/clock-audit.md s5 ([DL] genpll.c, [E0])"
 conf = "C"
 
