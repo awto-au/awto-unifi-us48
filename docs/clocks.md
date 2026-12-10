@@ -8,7 +8,7 @@
   - `[UB]` stock boot log `tmp/logs/console/us48-20261014-083748.log` (facts: [stock-bootlog-facts.md](stock-bootlog-facts.md)).
   - `[DL]` D-Link DGS-1210/ME B1 GPL, HR2 U-Boot, `private/reference/DGS-1210-ME-B1-Series_GPLSourceCode.tar.gz`, under `boot/uboot_bcm_switch/uboot/`: `arch/arm/cpu/armv7/iproc/{armpll,genpll}.c`, `board/broadcom/bcm95615x/bcm95615x.c`, `drivers/spi/iproc_qspi.c`, `arch/arm/include/asm/arch-hurricane2/socregs.h`.
   - `[LX]` `tmp/linux-mainline`: `drivers/clk/bcm/clk-iproc-armpll.c`, `clk-hr2.c`, `arch/arm/boot/dts/broadcom/bcm-hr2.dtsi`.
-  - `[OM]` OpenBCM `private/reference/openbcm-hurricane2.c`; `[MX]` `sources/macronix-MX25L25635E-v1.3.pdf`; `[RG]` `regdb/hr2_regs.tsv`.
+  - `[OM]` OpenBCM `private/reference/openbcm-hurricane2.c`; `[MX]` `/vendors/macronix/mx25l25635e/MX25L25635E_v1.3.pdf`; `[RG]` `regdb/hr2_regs.tsv`.
 
 ## Clock tree (what is known)
 
