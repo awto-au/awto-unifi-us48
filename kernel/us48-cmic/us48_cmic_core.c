@@ -1185,8 +1185,11 @@ static irqreturn_t us48_pcie_dma_irq(int irq, void *data)
 {
 	struct us48_cmic *u = data;
 	u32 st = rd(u, CMC0_IRQ_STAT0) & rd(u, CMC0_PCIE_IRQ_MASK0) & (IRQ0_TX | IRQ0_RX);
+	bool ser = us48_ser_irq(u);
 
 	if (!st) {
+		if (ser)
+			return IRQ_HANDLED;
 		if (atomic_inc_return(&u->irq_nopend) == 1)
 			dev_warn(u->dev, "unit %u INTx with no DMA source pending and unmasked (shared line; counted)\n", u->modid);
 		return IRQ_NONE;
@@ -1647,6 +1650,7 @@ void us48_remove_common(struct us48_cmic *u)
 
 	us48_ser_tcam_stop(u);
 	us48_zc_unit_exit(u);
+	us48_ser_unit_exit(u);
 	schan_unit_set(u, false);
 	us48_led_unit_exit(u);
 	us48_pwr_xe_stop(u);
@@ -1921,6 +1925,7 @@ int us48_probe_common(struct device *dev, struct device *dma_dev, void __iomem *
 	schan_unit_set(u, true);
 	us48_zc_unit_init(u);
 	us48_ser_tcam_start(u);
+	us48_ser_unit_init(u);
 	if (tsc_log)
 		us48_tsc_dump(u);
 	return 0;
@@ -1932,6 +1937,7 @@ void us48_quiesce(struct us48_cmic *u)
 	u32 link[2];
 	int i;
 
+	us48_ser_unit_exit(u);
 	schan_unit_set(u, false);
 	us48_stats_unit_exit(u);
 	us48_pwr_xe_stop(u);

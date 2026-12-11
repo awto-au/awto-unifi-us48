@@ -27,6 +27,7 @@
 | `die` | thermal zones `die0`, `die1` (PVTMON) | C, `err` when the driver returns -EIO |
 | `lm75` | thermal zones `lm75-48..4b` | C |
 | `fan` / `fanerr` / `quiet` | `us48_fan` sysfs `wire_level`, `frame_errors`; module param `quiet` | `L<level>/0x<byte0>`; the MSPI is write-only, so this is the last frame the driver saw acked, not a read-back (#18 "byte read-back") |
+| `ser` | `us48_cmic` module param `ser_events` ([ser.md](ser.md)) | `<unit0>/<unit1>` table parity/ECC error events since load; `off` = `ser_detect=0`; `na` = module not loaded |
 | `poe` / `fw` | `/sys/bus/i2c/drivers/bcm59111` bound devices; `i2cget -y -f BUS ADDR 0x41` (FW_REV) | `skip(no_bcm59111)` without the driver (not in main yet, `wip/sensors-sfp-21`); `<n>/12`, `fw=0x15:12` = value:count |
 
 Not in the line: PoE invalid-temperature counter (the hwmon driver has none), 53 V rail (#18), memory test (U-Boot).

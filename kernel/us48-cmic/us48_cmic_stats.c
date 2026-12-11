@@ -423,7 +423,7 @@ int us48_ethtool_sset_count(struct net_device *nd, int sset)
 		return -EOPNOTSUPP;
 	for (i = 0; i < NREG; i++)
 		n += ctr_avail(p, i);
-	return n + NCOS + ARRAY_SIZE(cpu_names);
+	return n + NCOS + ARRAY_SIZE(cpu_names) + us48_ser_nstats();
 }
 
 void us48_ethtool_strings(struct net_device *nd, u32 sset, u8 *data)
@@ -440,6 +440,7 @@ void us48_ethtool_strings(struct net_device *nd, u32 sset, u8 *data)
 		ethtool_sprintf(&data, "egr_drop_cos%u", i);
 	for (i = 0; i < ARRAY_SIZE(cpu_names); i++)
 		ethtool_puts(&data, cpu_names[i]);
+	us48_ser_strings(&data);
 }
 
 void us48_ethtool_stats(struct net_device *nd, struct ethtool_stats *es, u64 *data)
@@ -465,6 +466,7 @@ void us48_ethtool_stats(struct net_device *nd, struct ethtool_stats *es, u64 *da
 	*data++ = nd->stats.tx_dropped;
 	*data++ = st ? READ_ONCE(st->read_err) : 0;
 	*data++ = st ? READ_ONCE(st->rebased) : 0;
+	us48_ser_stats(p->u, data);
 }
 
 void us48_ethtool_pause_stats(struct net_device *nd, struct ethtool_pause_stats *ps)
