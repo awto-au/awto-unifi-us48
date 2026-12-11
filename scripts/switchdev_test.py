@@ -1039,6 +1039,7 @@ def step_linkdown(b: Board) -> None:
                     a is None and ln is None and bool(s) and s["STATIC_BIT"] == 1,
                     f"ge8 carrier {car!r}, {lat} (command {(t_cmd - t_mark) * 1000:.0f} ms); L2 A {a}, fdb {ln!r}, static {s}")
             b.sh(up)
+            sm.grace = sm.q.qsize() + 4    # copper bring-up of ge8/ge17 (MIIM + S-channel busy-wait); no loop possible, pps guard stays
         sm.next()
     finally:
         if sm:
