@@ -78,3 +78,5 @@ Error handling (`_soc_hurricane2_process_parity_error`, hurricane2.c:1490):
 - Re-arm: clear the status register (write 0); clear then set the table's `*_INTR_ENABLE` bit; MMU status cleared; DPC sleeps 1 ms ("don't reenable too soon", hurricane2.c:1640) then re-enables the CMIC mask2 bits (the line is level, masked while handled).
 - S-channel NACK path (`soc_hurricane2_mem_nack`, :1712): a read of a bad entry NACKs; the handler maps address -> mem/index, reports and corrects. Memories without an IRQ (`EGR_L3_NEXT_HOP`, `EGR_L3_INTF`, `EGR_VLAN`, `EGR_VLAN_STG`, `EFP_COUNTER_TABLE`, `EGR_PERQ_XMT_COUNTERS`) are only visible through this path.
 - Ours: TCAM SER engine setup + error poll behind `ser_tcam=1` (default off), `docs/ser-tcam.md` (#224); the rest of the above does not run; `scripts/chip_health.py` reads `L2_ENTRY_PARITY_STATUS_0/1` once, by hand.
+
+- Port monitor (UniMAC half-duplex lock-up thread): in stock but never started (`portmon_interval` unset). See [port-monitor.md](port-monitor.md) (#228).

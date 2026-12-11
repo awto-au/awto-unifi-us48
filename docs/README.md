@@ -51,6 +51,9 @@
 - [cpu-port-policy.md](cpu-port-policy.md): CPU-port meters and CoS map
 - [route-nat-fw.md](route-nat-fw.md): copper routing, NAT, firewall tests (#40)
 - [driver-internals.md](driver-internals.md): stock driver internals for the Linux switch driver (#47)
+- [sdk-runtime-map.md](sdk-runtime-map.md): SDK runtime engines, stock vs ours (#37, #219)
+- [ser-tcam.md](ser-tcam.md): TCAM soft-error (SER) engine, `ser_tcam` (#224)
+- [port-monitor.md](port-monitor.md): port monitor / UniMAC lock-up: stock never starts it (#228)
 
 ## Board peripherals
 
@@ -81,3 +84,5 @@
 
 - [prior-art.md](prior-art.md): prior art (HR2 relatives, drivers, bootloaders)
 - [sources.md](sources.md): sources
+- [vendor-docs.md](vendor-docs.md): vendor datasheets in the machine vendor store
+- [security.md](security.md): security / hardening audit (#61)
