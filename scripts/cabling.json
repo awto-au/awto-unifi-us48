@@ -1,13 +1,13 @@
 {
   "_doc": "Current bench cabling of the US-48. Edit when a cable moves; docs/port-map.md describes the fixed port map only. Ports by panel label + stock front number. 'link' = what was seen at 'updated', not a standing guarantee.",
-  "updated": "2026-11-18",
+  "updated": "2026-12-11",
   "ports": [
     {
       "label": "RJ45 1",
       "front": 1,
       "module": null,
-      "far_end": "sw1 lan2",
-      "link": "management (ge1, 192.168.25.207); never break it"
+      "far_end": "sw2 lan3 (Dan moved it 2026-12-11, new SFP; sw2-side MAC not yet verified)",
+      "link": "management (ge1, 192.168.25.207) 1G up 2026-12-11; was sw2 lan4 (GLC-T, rx 0, awto-tl-st1008f#227)"
     },
     {
       "label": "RJ45 8",
@@ -41,22 +41,22 @@
       "label": "SFP+ 1",
       "front": 49,
       "module": "FS SFP-10GSR-85 SN F2130412904 (10G SR optic)",
-      "far_end": "sw1 lan7",
-      "link": "xe49 local PCS up, but sw1 lan7 cannot lock our TX since 2026-11-17 (#109); a local PCS status is not a link"
+      "far_end": "unknown (sw1 lan7 was dark at 13:10 2026-12-07)",
+      "link": "xe49 up 10G 2026-12-11 21:26, no MAC learned on it"
     },
     {
       "label": "SFP+ 2",
       "front": 50,
-      "module": "FS SFP-10G-T (10GBASE-T copper SFP+)",
-      "far_end": "sw1 lan3",
-      "link": "module bring-up open (#110); Cisco DAC parked (#105)"
+      "module": "FS SFP-10GSR-85 SN F2140097683 (10G SR optic)",
+      "far_end": "sw1 lan6 (verified by link flap 2026-12-07, awto-tl-st1008f#198)",
+      "link": "10G up 2026-12-11; 16 house MACs learned (US-48 br0 bridges the house through it)"
     },
     {
       "label": "SFP 1",
       "front": 51,
-      "module": "FS SFP-10GSR-85 SN F2220031790 (10G SR optic)",
+      "module": "CISCO-FINISAR GLC-SX-MM SN H33A654 (1000BASE-SX)",
       "far_end": "unknown (optic SN F2220031783 was at sw1 lan6; sw1 lan6 lowerlayerdown 2026-11-19, not FDB-verified)",
-      "link": "light both ways; 10G test (sfp10g=1) 2026-11-18: board PCS locks, sw1 cannot calibrate (driver-internals 13.9)"
+      "link": "down 2026-12-11"
     },
     {
       "label": "SFP 2",

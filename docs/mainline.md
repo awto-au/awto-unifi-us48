@@ -1,7 +1,7 @@
 # Mainline Linux port (issue #15)
 
 - Develop on latest mainline. OpenWrt was removed 2026-11-18 (tag `openwrt-parked`).
-- Base: torvalds/linux tag `v7.4-rc1` (`BASE` in `scripts/build_mainline.py`); branch `awto/us48/mainline-v7.4-rc1` (local, not pushed). Rebased from v7.3-rc7, all 7 patches apply clean.
+- Base: torvalds/linux tag `v7.4-rc6` (`BASE` in `scripts/build_mainline.py`); branch `awto/us48/mainline-v7.4-rc6` (local, not pushed). Rebased from v7.4-rc1 2026-12-11, all 37 patches apply clean.
 - Tree: `tmp/linux-mainline` = `git worktree` of the machine-shared Linux store (#45), not a clone.
   - Store reached via gitignored symlink `tmp/linux-store` (or `$US48_LINUX_STORE`, `--store`); `build_mainline.py` creates the worktree if missing.
   - Never `--depth`, `git gc` or `git repack` in the store or its worktrees (machine timer does gc).
