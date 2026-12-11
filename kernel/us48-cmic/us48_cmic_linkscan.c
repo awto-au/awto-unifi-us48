@@ -44,7 +44,9 @@
 #define LS_BIT			2
 #define LS_AUTO_SCAN_VAL	((LS_REG << 21) | (LS_BIT << 26))
 
-#define LS_MAXPORT		32	/* SCAN_PORTS_0 / LINK_STATUS_0 / INT_SEL_MAP_0 cover logical ports 0..31 */
+/* Every scan register (SCAN_PORTS, LINK_STATUS, INT_SEL/BUS_SEL/EXT_PHY_ADDR maps) is indexed by PHYSICAL port on HR2
+ * (OpenBCM link.c: port_l2p_mapping, no offset). ports/last/phy[] below use the same index. */
+#define LS_MAXPORT		32	/* SCAN_PORTS_0 / LINK_STATUS_0 / INT_SEL_MAP_0 cover physical ports 0..31 */
 /* One C22 frame = 64 bits at 2.5 MHz MDC = 26 us (MIIM_TIMEOUT_US comment); a pass = one frame per scanned port, x1.25. Expiry logged. */
 #define LS_FRAME_US		26
 /* Mode 2 only: phylib is kicked for every attached PHY this often, bounding a missed scan event to 5x the old 1 s poll at 1/5 the MDIO load. */
@@ -59,7 +61,7 @@ MODULE_PARM_DESC(linkscan, "copper link detection: 0 (default) = phylib polls ea
 struct us48_ls {
 	struct us48_cmic *u;
 	spinlock_t lock;		/* register RMWs, ports/phy/last/held */
-	u32 ports;			/* scanned logical ports (bit = lport) */
+	u32 ports;			/* scanned ports (bit = physical port) */
 	u32 last;			/* hardware link bits at the last service */
 	int held;			/* software MIIM transactions in flight */
 	unsigned int busy_us;		/* scan pass bound while pausing */
@@ -129,7 +131,7 @@ bool us48_ls_nopoll(const struct us48_cmic *u)
 /* lock held */
 static void ls_map(struct us48_ls *ls, const struct port_cfg *c)
 {
-	u32 n = c->lport, sh;
+	u32 n = c->phys, sh;
 
 	ls_rmw(ls, LS_INT_SEL_MAP_0, BIT(n), c->external_phy ? 0 : BIT(n));
 	sh = n % 10 * 3;
@@ -141,7 +143,7 @@ static void ls_map(struct us48_ls *ls, const struct port_cfg *c)
 void us48_ls_port_add(struct us48_port *p)
 {
 	struct us48_ls *ls = READ_ONCE(p->u->ls);
-	u32 n = p->cfg->lport;
+	u32 n = p->cfg->phys;
 	unsigned long flags;
 
 	if (!ls || ls->dead || !p->cfg->copper || !p->ndev->phydev)
@@ -159,7 +161,7 @@ void us48_ls_port_add(struct us48_port *p)
 void us48_ls_port_del(struct us48_port *p)
 {
 	struct us48_ls *ls = READ_ONCE(p->u->ls);
-	u32 n = p->cfg->lport;
+	u32 n = p->cfg->phys;
 	unsigned long flags;
 
 	if (!ls || !p->cfg->copper)
@@ -307,8 +309,8 @@ void us48_ls_init(struct us48_cmic *u)
 		if (!u->cfgs[i].copper)
 			continue;
 		ncopper++;
-		if (u->cfgs[i].lport >= LS_MAXPORT) {
-			dev_err(u->dev, "unit %u: linkscan: copper logical port %u beyond SCAN_PORTS_0, phylib polls\n", u->modid, u->cfgs[i].lport);
+		if (u->cfgs[i].phys >= LS_MAXPORT) {
+			dev_err(u->dev, "unit %u: linkscan: copper physical port %u beyond SCAN_PORTS_0, phylib polls\n", u->modid, u->cfgs[i].phys);
 			return;
 		}
 	}
