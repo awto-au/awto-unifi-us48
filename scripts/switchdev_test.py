@@ -289,19 +289,24 @@ def stg_state(b: Board, stg: int, port: str) -> int:
     return field(e, *f[f"SP_TREE_PORT{LP[port]}"])
 
 
+def cpu_pk(port: str, pre: str = "") -> str:
+    """Board shell: '<rx> <tx>' CPU-path packets of a front port (ethtool -S cpu_*). /proc/net/dev is the HW MIB since #220:
+    it counts frames the ASIC forwards or filters, which these checks and guards must not see."""
+    return (f"{pre}ethtool -S {port} 2>/dev/null | awk '/ cpu_rx_packets:/{{r=$2}} / cpu_tx_packets:/{{t=$2}} "
+            f"END{{print r+0\" \"t+0}}'")
+
+
 class Sampler:
-    """One long-lived ssh: a line every SAMPLE_S with uptime, cpu jiffies, rx/tx of the root-ns ports, brport states,
+    """One long-lived ssh: a line every SAMPLE_S with uptime, cpu jiffies, CPU-path rx/tx of the root-ns ports, brport states,
     ge1 enslaved, guard alive, guard message (as stp_loop_test.py)."""
 
     def __init__(self, ports: tuple, deadman_s: int = DEADMAN_S):
         self.ports = ports
         st = " ".join(f"$(cat /sys/class/net/{p}/brport/state 2>/dev/null || echo -)" for p in ports)
-        sel = " ".join(f"/^ *{p}:/{{v{i}=$3\" \"$11}}" for i, p in enumerate(ports))
-        prn = "\" \"".join(f"(v{i}==\"\"?\"0 0\":v{i})" for i in range(len(ports)))
-        awk = f"awk '{sel} END{{print {prn}}}' /proc/net/dev"
+        pk = " ".join(f"$({cpu_pk(p)})" for p in ports)
         n = int(deadman_s / SAMPLE_S)
         loop = (f"i=0; while [ $i -lt {n} ]; do i=$((i+1)); echo \"S $(cut -d' ' -f1 /proc/uptime) "
-                f"$(head -n 1 /proc/stat | cut -d' ' -f3-9) $({awk}) {st} "
+                f"$(head -n 1 /proc/stat | cut -d' ' -f3-9) {pk} {st} "
                 f"$(test -e /sys/class/net/ge1/master && echo 1 || echo 0) "
                 f"$(kill -0 $(cat {STATE}/guard.pid) 2>/dev/null && echo 1 || echo 0) $(cat {STATE}/guard 2>/dev/null)\"; "
                 f"read -t {SAMPLE_S} x <> {STATE}/f; done")
@@ -389,9 +394,9 @@ def cleanup_cmd(host: str = "ge17") -> str:
 
 
 def guard_start(b: Board, ports: tuple, deadman_s: int = DEADMAN_S, host: str = "ge17") -> None:
-    pat = "|".join(ports)
+    pk = "; ".join(f"{cpu_pk(p)}" for p in ports) or "echo 0 0"
     loop = (f"i=0; p0=; while [ $i -lt {deadman_s} ]; do read -t 1 x <> {STATE}/f; i=$((i+1)); "
-            f"n=$(awk '/^ *({pat}):/{{s+=$3+$11}} END{{print s+0}}' /proc/net/dev); "
+            f"n=$( ({pk}) | awk '{{s+=$1+$2}} END{{print s+0}}'); "    # '$( (': '$((' is arithmetic
             f"if [ -n \"$p0\" ] && [ $((n-p0)) -gt {PPS_LIMIT} ]; then echo \"storm $((n-p0)) pkt/s at ${{i}} s\" > {STATE}/guard; break; fi; "
             f"p0=$n; done; [ -f {STATE}/guard ] || echo \"deadman ${{i}} s\" > {STATE}/guard; {cleanup_cmd(host)}")
     b.sh(f"mkdir -p {STATE}; rm -f {STATE}/guard {STATE}/f; mkfifo {STATE}/f; "
@@ -1070,18 +1075,15 @@ def slot_vlan(b: Board, br: str) -> int:
 
 
 def rx_root(b: Board, dev: str) -> int:
-    out = b.sh(f"cat /sys/class/net/{dev}/statistics/rx_packets", quiet=True)
-    return int(out) if out.strip().isdigit() else 0
+    """CPU-path rx packets of a front port (cpu_pk)."""
+    f = b.sh(cpu_pk(dev), quiet=True).split()
+    return int(f[0]) if f else 0    # dry run: no output
 
 
 def rx_ns(b: Board, ns: str, dev: str) -> int:
-    """rx_packets of dev inside the netns: /proc/net/dev of the reader's netns (sysfs shows the root ns)."""
-    out = b.sh(f"{ns} cat /proc/net/dev", quiet=True)
-    for ln in out.splitlines():
-        f = ln.replace(":", " ").split()
-        if f and f[0] == dev:
-            return int(f[2])
-    return 0
+    """CPU-path rx packets of a front port inside the netns (ethtool runs in the port's netns)."""
+    f = b.sh(cpu_pk(dev, f"{ns} "), quiet=True).split()
+    return int(f[0]) if f else 0
 
 
 def tick(sm: "Sampler | None", secs: float = 2 * SAMPLE_S) -> None:
