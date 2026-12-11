@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """storm_probe: which storm-control meter setup drops broadcasts on HR2? (#221)
 
-Usage: storm_probe.py FRONT_IN FRONT_OUT NIC [VARIANT...]   e.g. storm_probe.py 50 3 enp7s0 base A B
+Usage: storm_probe.py FRONT_IN FRONT_OUT NIC|board:NETDEV [VARIANT...]   e.g. storm_probe.py 50 3 enp7s0 base A B
 - Writes CONFIG / MAPPING / meter entry of FRONT_IN over the us48_cmic `schan` parameter, floods broadcast out of NIC for 2 s,
   counts egress packets of FRONT_OUT (GTPKT, only if both are bridged) and CPU rx of FRONT_IN's netdev. Always restores the original CONFIG, MAPPING and zero meter entries.
 - Variants: base (nothing written), A (BCAST bit only), B (byte mode quantum 0x100, our driver), C (packet mode quantum 4000),
@@ -23,6 +23,7 @@ import hwdb  # noqa: E402
 
 LOG = Path(__file__).resolve().parent.parent / "tmp/logs/storm_probe.log"
 IPIPE = 10
+AUX2 = 0x2000100
 CFG_BASE, MAP, METERS = 0x38000200, 0x3A000100, 0x3C1C0000
 BCAST_EN, BYTE_MODE = 1 << 13, 1 << 12
 FLOOD_S, FLOOD_PAYLOAD = 2.0, 1000
@@ -63,6 +64,9 @@ def netrx(front: int) -> int:
 
 
 def flood(nic: str) -> int:
+    if nic.startswith("board:"):  # frames from a board netdev (loop-cable partner of FRONT_IN), /tmp/pktblast IF SIZE MS bc
+        rc, out = _board.ssh(f"/tmp/pktblast {nic[6:]} {FLOOD_PAYLOAD} {int(FLOOD_S * 1000)} bc", 15)
+        return int(out.split(" sent ")[1].split()[0])
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, nic.encode())
@@ -122,7 +126,7 @@ def main() -> int:
     db = hwdb.lite()
     pin, unit, lport = db.port(fin), db.port(fin)["unit"], db.port(fin)["logical"]
     cfg_addr = CFG_BASE + lport
-    orig_cfg, orig_map = rd(unit, "rreg", cfg_addr, 1)[0], rd(unit, "rreg", MAP, 1)[0]
+    orig_cfg, orig_map, orig_aux = rd(unit, "rreg", cfg_addr, 1)[0], rd(unit, "rreg", MAP, 1)[0], rd(unit, "rreg", AUX2, 1)[0]
     log(f"front {fin} unit {unit} lport {lport}: CONFIG {orig_cfg:#x} MAPPING {orig_map:#x}; egress counted on front {fout}")
     try:
         for v in variants:
@@ -140,10 +144,12 @@ def main() -> int:
                 f"+{(b1.get('RPKT', b1.get('GRPKT', 0)) - b0.get('RPKT', b0.get('GRPKT', 0))) & 0xFFFFFFFF}, meters0..1 {meters}")
             wr(unit, "wreg", cfg_addr, 1, [orig_cfg])
             wr(unit, "wreg", MAP, 1, [orig_map])
+            wr(unit, "wreg", AUX2, 1, [orig_aux])
             for i in range(120 if v.startswith("ALL") else 4):
                 wr(unit, "wmem", METERS + (i if v.startswith("ALL") else lport * 4 + i), 2, [0, 0])
             time.sleep(1.0)
     finally:
+        wr(unit, "wreg", AUX2, 1, [orig_aux])
         wr(unit, "wreg", cfg_addr, 1, [orig_cfg])
         wr(unit, "wreg", MAP, 1, [orig_map])
         for i in range(4):
