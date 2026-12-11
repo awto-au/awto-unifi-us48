@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * us48_cmic storm control (docs/storm-control.md, #221): per-port ingress meters for broadcast, unknown multicast and
+ * unknown unicast (DLF). Registers: regdb STORM_CONTROL_METER_CONFIG / _MAPPING, memory FP_STORM_CONTROL_METERS.
+ * Rate maths from OpenBCM rate.c (_bcm_trx_rate_meter_portmode_set, byte mode), see the doc.
+ */
+#include <linux/kernel.h>
+#include <linux/module.h>
+#include <linux/mutex.h>
+#include <linux/netdevice.h>
+
+#include "us48_cmic.h"
+#include "bcm_cmic.h"
+
+static unsigned int storm_ctl = 50;
+module_param(storm_ctl, uint, 0444);
+MODULE_PARM_DESC(storm_ctl, "storm control default: percent of port line rate allowed per class (BC, unknown MC, DLF); 0 = off (default 50)");
+
+#define STORM_CFG(lp)		(0x38000200 + (lp))	/* STORM_CONTROL_METER_CONFIG, per port */
+#define STORM_MAP		0x3a000100		/* STORM_CONTROL_METER_MAPPING */
+#define STORM_METERS(i)		(0x3c1c0000 + (i))	/* FP_STORM_CONTROL_METERS, 2 words, index = lport * 4 + meter */
+#define STORM_NMETER		4
+#define STORM_NPORT		30			/* 120 entries / 4 */
+
+#define CFG_BYTE_MODE		BIT(12)
+#define CFG_BCAST		BIT(13)
+#define CFG_UMC			(BIT(15) | BIT(17))	/* UNKNOWN_L2MC_ENABLE | UNKNOWN_IPMC_ENABLE */
+#define CFG_DLF			BIT(18)			/* DLFBC_ENABLE */
+#define CFG_EN_ALL		GENMASK(18, 13)
+#define CFG_QUANTUM_MASK	GENMASK(11, 0)
+
+/* Stock value (docs/init-phases-u0.md B6): BCAST 0, known MC 1, unknown MC 2, DLFBC 3 (OpenBCM rate.c default indexes). */
+#define STORM_MAP_VAL		0x00000e64
+
+enum { ST_BC, ST_UMC, ST_DLF, ST_N };
+static const u32 st_cfg_bit[ST_N] = { CFG_BCAST, CFG_UMC, CFG_DLF };
+static const u8 st_meter[ST_N] = { 0, 2, 3 };
+static const char *const st_name[ST_N] = { "bc", "umc", "dlf" };
+
+/* BUCKETSIZE 4 = 1 MB (rate.c _bcm_trx_rate_bucketSz_map) */
+#define STORM_BUCKET		4
+#define STORM_MAX_REFRESH	0x7ffff			/* REFRESHCOUNT is 19 bits */
+#define STORM_KBPS_PER_REFRESH	64			/* byte mode: rate kbit/s = REFRESHCOUNT * 64 */
+
+static DEFINE_MUTEX(storm_lock);
+static u32 storm_kbps[2][STORM_NPORT][ST_N];		/* [modid][lport]: programmed limit, kbit/s, 0 = class off */
+
+static u32 storm_line_kbps(const struct us48_port *p)
+{
+	if (p->cfg->copper)
+		return 1000 * 1000;
+	return us48_cfg_1g(p->cfg) ? 1000 * 1000 : 10 * 1000 * 1000;
+}
+
+static u32 *storm_slot(const struct us48_port *p)
+{
+	return storm_kbps[p->u->modid & 1][p->cfg->lport % STORM_NPORT];
+}
+
+/* EVEN_PARITY at bit 53 over the whole entry, as every table of this driver. */
+static void storm_entry(u32 *e, u32 refresh)
+{
+	e[0] = (STORM_BUCKET & 3) << 30;
+	e[1] = ((STORM_BUCKET >> 2) & 1) | refresh << 1;
+	if ((hweight32(e[0]) + hweight32(e[1])) & 1)
+		e[1] |= BIT(21);
+}
+
+/* Program the meters and enables of one port to kbps[]; storm_lock held. */
+static int storm_port_set(struct us48_port *p, const u32 *kbps)
+{
+	struct us48_cmic *u = p->u;
+	u32 cfg, e[2], refresh;
+	int i, ret;
+
+	for (i = 0; i < ST_N; i++)
+		if (kbps[i] && DIV_ROUND_UP(kbps[i], STORM_KBPS_PER_REFRESH) > STORM_MAX_REFRESH)
+			return -ERANGE;
+
+	ret = us48_sbus(u, BCM_SCHAN_READ_REG, BLK_IPIPE, STORM_CFG(p->cfg->lport), &cfg, 1);
+	if (ret)
+		return ret;
+	cfg = (cfg & (CFG_QUANTUM_MASK | CFG_BYTE_MODE)) | CFG_BYTE_MODE;	/* enables rewritten below */
+
+	for (i = 0; i < ST_N; i++) {
+		if (!kbps[i])
+			continue;
+		refresh = max_t(u32, 1, DIV_ROUND_UP(kbps[i], STORM_KBPS_PER_REFRESH));
+		storm_entry(e, refresh);
+		ret = us48_sbus(u, BCM_SCHAN_WRITE_MEM, BLK_IPIPE, STORM_METERS(p->cfg->lport * STORM_NMETER + st_meter[i]), e, 2);
+		if (ret)
+			return ret;
+		cfg |= st_cfg_bit[i];
+	}
+	ret = us48_sbus(u, BCM_SCHAN_WRITE_REG, BLK_IPIPE, STORM_CFG(p->cfg->lport), &cfg, 1);
+	if (!ret)
+		memcpy(storm_slot(p), kbps, sizeof(u32) * ST_N);
+	return ret;
+}
+
+static void storm_defaults(const struct us48_port *p, u32 *kbps)
+{
+	u32 r = (u64)storm_line_kbps(p) * min(storm_ctl, 100u) / 100;
+	int i;
+
+	for (i = 0; i < ST_N; i++)
+		kbps[i] = storm_ctl ? r : 0;
+}
+
+void us48_storm_unit_init(struct us48_cmic *u)
+{
+	u32 map = STORM_MAP_VAL, kbps[ST_N];
+	int i, ret;
+
+	ret = us48_sbus(u, BCM_SCHAN_WRITE_REG, BLK_IPIPE, STORM_MAP, &map, 1);
+	if (ret) {
+		dev_warn(u->dev, "storm control: meter mapping write failed (%d), left off\n", ret);
+		return;
+	}
+	mutex_lock(&storm_lock);
+	for (i = 0; i < u->nports; i++) {
+		struct us48_port *p = u->port[i];
+
+		if (!p)
+			continue;
+		storm_defaults(p, kbps);
+		ret = storm_port_set(p, kbps);
+		if (ret)
+			dev_warn(u->dev, "storm control: %s not programmed (%d)\n", p->cfg->name, ret);
+	}
+	mutex_unlock(&storm_lock);
+	dev_info(u->dev, "storm control: %u%% of line rate (BC, unknown MC, DLF), 0 = off\n", storm_ctl);
+}
+
+/* "<bc> <umc> <dlf>" kbit/s, 0 = class off */
+static ssize_t storm_ctl_show(struct device *d, struct device_attribute *attr, char *buf)
+{
+	struct us48_port *p = netdev_priv(to_net_dev(d));
+	u32 k[ST_N];
+
+	mutex_lock(&storm_lock);
+	memcpy(k, storm_slot(p), sizeof(k));
+	mutex_unlock(&storm_lock);
+	return sysfs_emit(buf, "%u %u %u\n", k[ST_BC], k[ST_UMC], k[ST_DLF]);
+}
+
+static ssize_t storm_ctl_store(struct device *d, struct device_attribute *attr, const char *buf, size_t len)
+{
+	struct us48_port *p = netdev_priv(to_net_dev(d));
+	u32 k[ST_N] = { };
+	int ret;
+
+	if (!sysfs_streq(buf, "off") && sscanf(buf, "%u %u %u", &k[ST_BC], &k[ST_UMC], &k[ST_DLF]) != ST_N)
+		return -EINVAL;
+	mutex_lock(&storm_lock);
+	ret = storm_port_set(p, k);
+	mutex_unlock(&storm_lock);
+	return ret ?: len;
+}
+static DEVICE_ATTR_RW(storm_ctl);
+
+/* Per class: limit, and the live bucket (a bucket at 0 = the meter is limiting now). */
+static ssize_t storm_meters_show(struct device *d, struct device_attribute *attr, char *buf)
+{
+	struct us48_port *p = netdev_priv(to_net_dev(d));
+	ssize_t n = 0;
+	int i, ret;
+
+	mutex_lock(&storm_lock);
+	for (i = 0; i < ST_N; i++) {
+		u32 e[2], on = !!storm_slot(p)[i];
+
+		ret = us48_sbus(p->u, BCM_SCHAN_READ_MEM, BLK_IPIPE, STORM_METERS(p->cfg->lport * STORM_NMETER + st_meter[i]), e, 2);
+		if (ret)
+			break;
+		n += sysfs_emit_at(buf, n, "%s on=%u kbps=%u refresh=%u bucketsize=%u bucketcount=%u\n", st_name[i], on,
+				   storm_slot(p)[i], (e[1] >> 1) & STORM_MAX_REFRESH, (e[0] >> 30) | ((e[1] & 1) << 2),
+				   e[0] & (u32)GENMASK(29, 0));
+	}
+	mutex_unlock(&storm_lock);
+	return ret ? ret : n;
+}
+static DEVICE_ATTR_RO(storm_meters);
+
+static struct attribute *us48_storm_attrs[] = {
+	&dev_attr_storm_ctl.attr,
+	&dev_attr_storm_meters.attr,
+	NULL
+};
+const struct attribute_group us48_storm_group = { .attrs = us48_storm_attrs };
