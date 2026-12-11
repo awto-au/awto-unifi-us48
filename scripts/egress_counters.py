@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """egress_counters: read-only chip counters of one front port, snapshot then delta (#220, awto-unvr#413).
 
-Usage: egress_counters.py snap FRONT     read the counters, save tmp/egress/<FRONT>.json
+Usage: egress_counters.py snap FRONT     read the counters, save tmp/egress/<FRONT>.json (FRONT 1-50)
        egress_counters.py delta FRONT    read again, print the change since `snap`
-- Counters (S-channel reads over ssh, us48_cmic `schan` parameter, no writes): GPORT GRPKT / GTPKT / GRXPF (pause frames received),
+- Counters (S-channel reads over ssh, us48_cmic `schan` parameter, no writes): GPORT GRPKT / GTPKT / GRXPF (pause frames received); xe ports RPKT / TPKT,
   MMU EGRDROPPKT per COS 0-7 (egress tail drop; MMU port = logical port, same addressing as the CPU port read in us48_cmic_core.c).
 - Board address from _board (US48_LX_HOST for the ssh host). Log: tmp/logs/egress_counters.log.
 """
@@ -24,6 +24,8 @@ LOG = ROOT / "tmp/logs/egress_counters.log"
 SNAP_DIR = ROOT / "tmp/egress"
 MMU = 12
 GPORT = {"GRPKT": 0x1B00, "GTPKT": 0x3800, "GRXPF": 0x200}
+XLPORT = {"RPKT": 0xB00, "TPKT": 0x4C00}  # XLMAC counters of the xe ports (block 5, TSC lane)
+BLK_XLPORT = 5
 EGRDROP_BASE = 0x101000  # + (cos << 8) + MMU port
 _DB = hwdb.lite()
 
@@ -38,10 +40,13 @@ def log(msg: str) -> None:
 
 def read(front: int) -> dict[str, int]:
     p = _DB.port(front)
-    blk, lane = _DB.gport(front)
     unit = p["unit"]
     names, ops = [], []
-    for n, off in GPORT.items():
+    if front >= 49:  # SFP+ / SFP: XLMAC on XLPORT0, lane from the "TSC lane N" text
+        blk, lane, regs = BLK_XLPORT, int(p["lane"].rsplit(" ", 1)[1]), XLPORT
+    else:
+        (blk, lane), regs = _DB.gport(front), GPORT
+    for n, off in regs.items():
         names.append(n)
         ops.append((unit, "rreg", blk, off | lane, 2, None))
     for cos in range(8):
