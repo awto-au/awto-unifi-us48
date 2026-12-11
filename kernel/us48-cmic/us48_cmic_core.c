@@ -1645,6 +1645,7 @@ void us48_remove_common(struct us48_cmic *u)
 {
 	int i;
 
+	us48_ser_tcam_stop(u);
 	us48_zc_unit_exit(u);
 	schan_unit_set(u, false);
 	us48_led_unit_exit(u);
@@ -1754,6 +1755,7 @@ int us48_chip_cold_init(struct device *dev, void __iomem *cmic, us48_schan_fn sc
 		dev_err(dev, "unit %d cold init: %d ops, %d FAILED\n", unit, ops, errs);
 	else
 		dev_info(dev, "unit %d cold init: %d ops\n", unit, ops);
+	us48_ser_tcam_cold(dev, &cu, unit);	/* before any TCAM entry is written (stock order); failure logged */
 	return 0;
 }
 EXPORT_SYMBOL_GPL(us48_chip_cold_init);
@@ -1918,6 +1920,7 @@ int us48_probe_common(struct device *dev, struct device *dma_dev, void __iomem *
 	us48_pwr_xe_start(u);
 	schan_unit_set(u, true);
 	us48_zc_unit_init(u);
+	us48_ser_tcam_start(u);
 	if (tsc_log)
 		us48_tsc_dump(u);
 	return 0;

@@ -267,6 +267,10 @@ int us48_probe_common(struct device *dev, struct device *dma_dev, void __iomem *
 		      us48_serdes_init_t serdes_init, struct us48_cmic **out);
 /* Reset + full cold init of one chip (every load, whatever state it is in), DMA stopped first. unit 0 or 1. */
 int us48_chip_cold_init(struct device *dev, void __iomem *cmic, us48_schan_fn schan_fn, void *schan_ctx, int unit);
+/* TCAM SER engine (us48_cmic_ser_tcam.c, #224): setup in cold init, error poll while the unit is probed. */
+int us48_ser_tcam_cold(struct device *dev, struct bcm_cmic_unit *cu, int unit);
+void us48_ser_tcam_start(struct us48_cmic *u);
+void us48_ser_tcam_stop(struct us48_cmic *u);
 void us48_mdio_scan(struct us48_cmic *u);
 /* Unbind: stop link polling, unregister the netdevs (ndo_stop), stop DMA for good and self-check. */
 void us48_remove_common(struct us48_cmic *u);
