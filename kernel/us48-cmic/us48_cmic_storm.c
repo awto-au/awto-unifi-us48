@@ -12,9 +12,9 @@
 #include "us48_cmic.h"
 #include "bcm_cmic.h"
 
-static unsigned int storm_ctl = 50;
+static unsigned int storm_ctl;
 module_param(storm_ctl, uint, 0444);
-MODULE_PARM_DESC(storm_ctl, "storm control default: percent of port line rate allowed per class (BC, unknown MC, DLF); 0 = off (default 50)");
+MODULE_PARM_DESC(storm_ctl, "storm control default: percent of port line rate allowed per class (BC, unknown MC, DLF); 0 = off (default, #221 BC metering unverified)");
 
 #define STORM_CFG(lp)		(0x38000200 + (lp))	/* STORM_CONTROL_METER_CONFIG, per port */
 #define STORM_MAP		0x3a000100		/* STORM_CONTROL_METER_MAPPING */

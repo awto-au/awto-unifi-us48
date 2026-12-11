@@ -21,7 +21,7 @@ Stock programs the meters at init and sets thresholds per interface from its con
 
 ## Interface
 
-- Module param `us48_cmic.storm_ctl` (read at probe, 0444): percent of the port's rated line rate allowed per class. `0` = off. Default 50.
+- Module param `us48_cmic.storm_ctl` (read at probe, 0444): percent of the port's rated line rate allowed per class. `0` = off, the default: with BC enabled the HW drops every broadcast regardless of rate (#221 board test), so it is opt-in until fixed.
 - Per port netdev sysfs (`/sys/class/net/<if>/`):
   - `storm_ctl` (rw): `"<bc> <umc> <dlf>"` kbit/s, `0` = class off; write `off` to clear all. Read returns the programmed limits.
   - `storm_meters` (ro): per class on/off, limit, `REFRESHCOUNT`, `BUCKETSIZE`, live `BUCKETCOUNT` (a bucket held near 0 = the meter is limiting now).
@@ -31,18 +31,23 @@ Stock programs the meters at init and sets thresholds per interface from its con
   - The meters are per class per port in HW: a 3-number file is the direct model. tc can be layered later on `storm_ctl` for broadcast without changing the HW code.
 - `BR_BCAST_FLOOD` / `BR_MCAST_FLOOD` switch flooding on/off; they are not rates.
 
-## Default threshold (line-rate arithmetic)
+## Threshold arithmetic for `storm_ctl=N` (line-rate)
 
 - 1G port: 1,000,000 kbit/s = `REFRESHCOUNT` 15625; 50 % = 500,000 kbit/s = 7813 (rounded up).
 - 10G xe port: 10,000,000 kbit/s = 156250; 50 % = 78125. Both far below the 19-bit maximum (524287 = 33.5 Gbit/s).
-- 1G worst-case frame rate: 64 B + 20 B preamble/IPG = 84 B -> 1,488,095 pps; the 50 % default admits about 744k pps of one class.
+- 1G worst-case frame rate: 64 B + 20 B preamble/IPG = 84 B -> 1,488,095 pps; `storm_ctl=50` admits about 744k pps of one class.
 - Normal LAN broadcast and unknown-multicast load is kilobits to a few Mbit/s; DLF is the learning window of one flow (frames until the destination's first reply).
-- A sustained single class above half of line rate is a loop or flood, not traffic; the default cannot hit normal traffic and halves a one-port line-rate storm.
-- The percent is of the rated speed. A copper port linked at 100M with the default allows 500 Mbit/s, i.e. never limits: set `storm_ctl` per port for slower links.
-- Tighter, safe values are set per port from userspace; the default is only the backstop that `scripts/storm_watch.py` (relay cut) used to be the first line for.
+- A sustained single class above half of line rate is a loop or flood, not traffic; 50 % cannot hit normal traffic and halves a one-port line-rate storm.
+- The percent is of the rated speed. A copper port linked at 100M at 50 % allows 500 Mbit/s, i.e. never limits: set `storm_ctl` per port for slower links.
+- Tighter, safe values are set per port from userspace; a percent default would be the backstop that `scripts/storm_watch.py` (relay cut) used to be the first line for.
 
 ## Not done / unsourced
 
 - Drop counters: the debug-counter bit for "storm control drop" on HR2 is not in the repo or the fetched OpenBCM files (OpenBCM `stat.c` lists it for TD3 only, bit 84). `RDBGC*_SELECT` are left alone. Meanwhile `storm_meters` shows the live bucket.
 - Refresh timer and token arithmetic are OpenBCM generic-TRX values; not yet confirmed on the HR2 silicon (board test: refresh vs measured rate).
 - tc / devlink front end (see above).
+
+## Open: BC enable drops all broadcasts (#221)
+
+- Stock steady state for CONFIG is `0xfa0` (BYTE_MODE 0, quantum 4000, no enables; [init-phases-u0.md](init-phases-u0.md) overwrite table), i.e. stock never enables a class; reset value is `0x1100`.
+- Unresolved: meter index base for HR2, byte-mode token/quantum semantics, or an extra action bit. Tester procedure in the issue.
