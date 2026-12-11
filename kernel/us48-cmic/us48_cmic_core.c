@@ -66,6 +66,8 @@ static int cu_schan_locked(struct bcm_cmic_unit *cu, u32 op, u32 blk, u32 addr, 
 
 	mutex_lock(&u->schan_seq);
 	ret = schan_exec(cu, u->schan_fn, u->schan_ctx, op, blk, addr, data, words, ack);
+	if (ret)
+		us48_err_schan(u, op, blk, addr, ret);
 	mutex_unlock(&u->schan_seq);
 	return ret;
 }
@@ -1187,6 +1189,8 @@ static irqreturn_t us48_pcie_dma_irq(int irq, void *data)
 	u32 st = rd(u, CMC0_IRQ_STAT0) & rd(u, CMC0_PCIE_IRQ_MASK0) & (IRQ0_TX | IRQ0_RX);
 
 	if (!st) {
+		if (us48_err_irq(u))
+			return IRQ_HANDLED;
 		if (atomic_inc_return(&u->irq_nopend) == 1)
 			dev_warn(u->dev, "unit %u INTx with no DMA source pending and unmasked (shared line; counted)\n", u->modid);
 		return IRQ_NONE;
@@ -1666,6 +1670,7 @@ void us48_remove_common(struct us48_cmic *u)
 	us48_sw_unit_exit(u);
 	/* Stopped for good: ports that never opened still get the explicit abort. */
 	hrtimer_cancel(&u->poll_timer);
+	us48_err_exit(u);
 	if (u->irq_mode == 2)
 		us48_dma_irq_quiesce(u);
 	WRITE_ONCE(u->quiesced, true);
@@ -1833,6 +1838,7 @@ int us48_probe_common(struct device *dev, struct device *dma_dev, void __iomem *
 	} else {
 		dev_info(dev, "unit %u: dma_irq=0, polling every %d us (#170)\n", modid, POLL_NS / 1000);
 	}
+	us48_err_init(u);
 	us48_sw_unit_init(u);
 	ret = us48_mdio_register(u);	/* copper PHYs probe here and power down (BMCR PDN) until their netdev opens */
 	if (ret)
@@ -1936,6 +1942,7 @@ void us48_quiesce(struct us48_cmic *u)
 	us48_stats_unit_exit(u);
 	us48_pwr_xe_stop(u);
 	hrtimer_cancel(&u->poll_timer);
+	us48_err_exit(u);
 	if (u->irq_mode == 2)
 		us48_dma_irq_quiesce(u);
 	WRITE_ONCE(u->quiesced, true);

@@ -51,6 +51,7 @@ int bcm_cmic_schan_raw(struct bcm_cmic_unit *u, u32 op, u32 blk, u32 addr, u32 *
 		return -ENOENT;
 	}
 	if (!(ctrl & SCHAN_DONE) || (ctrl & SCHAN_ERRS)) {
+		u->err_ctrl = ctrl;
 		pr_err("bcm-cmic: schan op %02x blk %u addr %08x: ctrl %08x after >= %d us\n",
 		       op, blk, addr, ctrl, i);
 		/* abort pulse recovers a stuck op (driver-internals 1) */

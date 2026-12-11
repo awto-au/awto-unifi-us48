@@ -155,6 +155,17 @@ struct us48_port {
 	struct us48_pstats *hw;		/* hardware counters (us48_cmic_stats.c), NULL = CPU-path stats only */
 };
 
+/* S-channel failure counters (both units) + unit 1 PCIe error interrupt state, us48_cmic_err.c (#225). */
+struct us48_err {
+	atomic_t schan_fail, schan_nack, schan_ser, schan_timeout, schan_nodone, schan_quiet_nack;
+	u32 last_op, last_blk, last_addr, last_ctrl, last_serr;
+	atomic_t pcie_ecrc, pcie_cleanup, pcie_stuck;
+	bool armed;			/* unit 1: error bits unmasked in PCIE_IRQ_MASK1 */
+	u32 unmasked, off;		/* STAT1 error bits: currently unmasked / masked by the handler, awaiting re-arm */
+	u32 stat1, aer_uncor, aer_cor, lnksta;	/* at the last PCIe error */
+	struct delayed_work work;
+};
+
 struct us48_cmic {
 	struct device *dev;			/* devres owner, log, netdev parent */
 	struct device *dma_dev;		/* DMA mask and mappings (the PCI device for unit 1) */
@@ -175,6 +186,7 @@ struct us48_cmic {
 	u8 irq_mode;			/* 0 = 1 ms poll, 1 = us48_cmic_irq virqs (unit 0), 2 = shared PCIe INTx (unit 1) */
 	int pcie_irq;			/* irq_mode 2: the endpoint's INTx (DT interrupt-map) */
 	spinlock_t irq_lock;		/* irq_mode 2: PCIE_IRQ_MASK0 read-modify-write, handler vs NAPI */
+	struct us48_err err;
 	atomic_t irq_nopend;		/* irq_mode 2: INTx with none of our sources pending (shared line) */
 	struct mutex mdio;		/* TSC AER lane select + access must not interleave */
 	u8 tsc_phy;			/* MIIM address of us48_tsc_rd/wr: 0 = TSC0_PHY; set only while holding mdio */
@@ -271,6 +283,12 @@ int us48_chip_cold_init(struct device *dev, void __iomem *cmic, us48_schan_fn sc
 int us48_ser_tcam_cold(struct device *dev, struct bcm_cmic_unit *cu, int unit);
 void us48_ser_tcam_start(struct us48_cmic *u);
 void us48_ser_tcam_stop(struct us48_cmic *u);
+
+/* S-channel failure counters + unit 1 PCIe error irq (us48_cmic_err.c, #225). */
+void us48_err_schan(struct us48_cmic *u, u32 op, u32 blk, u32 addr, int ret);
+bool us48_err_irq(struct us48_cmic *u);
+int us48_err_init(struct us48_cmic *u);
+void us48_err_exit(struct us48_cmic *u);
 void us48_mdio_scan(struct us48_cmic *u);
 /* Unbind: stop link polling, unregister the netdevs (ndo_stop), stop DMA for good and self-check. */
 void us48_remove_common(struct us48_cmic *u);
