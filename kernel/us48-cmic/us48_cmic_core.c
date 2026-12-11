@@ -116,12 +116,14 @@ int us48_tsc_wr(struct us48_cmic *u, u32 reg, u16 val)
 	u32 st;
 	int ret;
 
+	us48_ls_hold(&u->cu, true);
 	wr(u, MIIM_CTRL, 0);
 	wr(u, MIIM_PARAM, MIIM_TSC_C45 | (u->tsc_phy ?: TSC0_PHY) << 16 | val);
 	wr(u, MIIM_ADDRESS, reg);
 	wr(u, MIIM_CTRL, BIT(0));			/* WR_START */
 	ret = readl_poll_timeout_atomic(u->cmic + MIIM_STAT, st, st & BIT(0), 1, MIIM_TIMEOUT_US);
 	wr(u, MIIM_CTRL, 0);
+	us48_ls_hold(&u->cu, false);
 	if (ret)
 		dev_err(u->dev, "tsc write %04x <- %04x: no OPN_DONE in %u us\n", reg, val, MIIM_TIMEOUT_US);
 	return ret;
@@ -133,6 +135,7 @@ int us48_tsc_rd(struct us48_cmic *u, u32 reg, u16 *val)
 	u32 st;
 	int ret;
 
+	us48_ls_hold(&u->cu, true);
 	wr(u, MIIM_CTRL, 0);
 	wr(u, MIIM_PARAM, MIIM_TSC_C45 | (u->tsc_phy ?: TSC0_PHY) << 16);
 	wr(u, MIIM_ADDRESS, reg);
@@ -141,6 +144,7 @@ int us48_tsc_rd(struct us48_cmic *u, u32 reg, u16 *val)
 	if (!ret)
 		*val = rd(u, MIIM_READ_DATA) & 0xffff;
 	wr(u, MIIM_CTRL, 0);
+	us48_ls_hold(&u->cu, false);
 	return ret;
 }
 EXPORT_SYMBOL_GPL(us48_tsc_rd);
@@ -1662,6 +1666,7 @@ void us48_remove_common(struct us48_cmic *u)
 			us48_phy_disconnect(u->port[i]);
 		}
 	}
+	us48_ls_exit(u);
 	us48_stats_unit_exit(u);
 	us48_sw_unit_exit(u);
 	/* Stopped for good: ports that never opened still get the explicit abort. */
@@ -1837,6 +1842,7 @@ int us48_probe_common(struct device *dev, struct device *dma_dev, void __iomem *
 	ret = us48_mdio_register(u);	/* copper PHYs probe here and power down (BMCR PDN) until their netdev opens */
 	if (ret)
 		return ret;
+	us48_ls_init(u);		/* hardware linkscan (#227): failure logged, the ports poll */
 
 	for (i = 0; i < u->nports; i++) {
 		struct net_device *nd = devm_alloc_etherdev(dev, sizeof(struct us48_port));
@@ -1933,6 +1939,7 @@ void us48_quiesce(struct us48_cmic *u)
 	int i;
 
 	schan_unit_set(u, false);
+	us48_ls_exit(u);
 	us48_stats_unit_exit(u);
 	us48_pwr_xe_stop(u);
 	hrtimer_cancel(&u->poll_timer);

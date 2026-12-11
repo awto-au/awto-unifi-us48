@@ -14,7 +14,9 @@ struct bcm_cmic_unit {
 	void (*pre_top_release)(struct bcm_cmic_unit *u);	/* optional: CPS_RESET hook, run with BCM_HR2_INIT_CPS (#78) */
 	/* optional: runs every bcm_cmic_schan_op of this unit (Linux: the owner's S-channel lock, #125); calls bcm_cmic_schan_raw */
 	int (*schan_op)(struct bcm_cmic_unit *u, u32 op, u32 blk, u32 addr, u32 *data, int words, u32 *ack);
-	void *priv;		/* schan_op context */
+	/* optional: brackets every MIIM transaction of this unit (Linux: pauses the CMIC linkscan engine, #227) */
+	void (*miim_hold)(struct bcm_cmic_unit *u, bool hold);
+	void *priv;		/* schan_op / miim_hold context */
 };
 
 /* CMC0 offsets, driver-internals 1 */

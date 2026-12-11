@@ -253,7 +253,9 @@ static int us48_phy_cable_status(struct phy_device *ph, bool *finished)
 	return phy_ecd ? bcm_phy_cable_test_get_status(ph, finished) : -EOPNOTSUPP;
 }
 
+/* PHY_POLL_CABLE_TEST: the cable test completes by polling also when linkscan=2 leaves phylib without a poll. */
 #define US48_PHY_COMMON \
+	.flags			= PHY_POLL_CABLE_TEST, \
 	.probe			= us48_phy_probe, \
 	.get_features		= us48_phy_get_features, \
 	.config_aneg		= us48_phy_config_aneg, \
@@ -324,12 +326,15 @@ int us48_phy_connect(struct us48_port *p)
 		netdev_err(p->ndev, "no PHY at MIIM %s0 address %#x\n", p->cfg->external_phy ? "ext" : "int", p->cfg->phy);
 		return -ENODEV;
 	}
+	ph->irq = us48_ls_nopoll(p->u) ? PHY_MAC_INTERRUPT : PHY_POLL;
 	ret = phy_connect_direct(p->ndev, ph, us48_adjust_link,
 				 p->cfg->external_phy ? PHY_INTERFACE_MODE_QSGMII : PHY_INTERFACE_MODE_INTERNAL);
-	if (ret)
+	if (ret) {
 		netdev_err(p->ndev, "phy_connect_direct failed (%d)\n", ret);
-	else
+	} else {
+		us48_ls_port_add(p);
 		us48_phy_dump(ph, "connect");
+	}
 	return ret;
 }
 
@@ -343,8 +348,10 @@ void us48_phy_start(struct us48_port *p)
 
 void us48_phy_disconnect(struct us48_port *p)
 {
-	if (p->ndev->phydev)
+	if (p->ndev->phydev) {
+		us48_ls_port_del(p);
 		phy_disconnect(p->ndev->phydev);
+	}
 }
 
 /* ndo_stop: link down + BMCR PDN inside phy_stop (HALTED), then detach: an attached PHY pins this module (drv_owner). */

@@ -179,6 +179,7 @@ struct us48_cmic {
 	struct mutex mdio;		/* TSC AER lane select + access must not interleave */
 	u8 tsc_phy;			/* MIIM address of us48_tsc_rd/wr: 0 = TSC0_PHY; set only while holding mdio */
 	struct mutex link_lock;		/* copper bring-up / MAC up-down vs the link poll */
+	struct us48_ls *ls;		/* CMIC hardware linkscan (us48_cmic_linkscan.c), NULL = phylib polls */
 	struct mii_bus *mdio_bus[2];	/* phylib: [1] internal MIIM bus 0 (GPHYs), [0] external bus 0 (octal) */
 	struct mutex stats_lock;	/* hardware counter reads + stats_nactive/stats_off (stats.c); above schan_seq */
 	struct delayed_work stats_work;
@@ -284,6 +285,14 @@ int us48_tsc_uc_ram_wr(struct us48_cmic *u, u8 lane, u16 ram, u16 data);
 int us48_tsc_init(struct us48_cmic *u, const struct firmware *fw);
 /* Read-only TSC / XLMAC status of every xe port, logged (write-only 'tsc' param of the front-end). */
 void us48_tsc_dump(struct us48_cmic *u);
+
+/* CMIC hardware linkscan (us48_cmic_linkscan.c, docs/linkscan.md, #227): link-change interrupt kicks phylib. */
+void us48_ls_init(struct us48_cmic *u);			/* probe, after the MDIO buses; failure logged, ports poll */
+void us48_ls_exit(struct us48_cmic *u);			/* quiesce / remove, idempotent */
+void us48_ls_hold(struct bcm_cmic_unit *cu, bool hold);	/* around every MIIM transaction (bcm_cmic miim_hold hook) */
+bool us48_ls_nopoll(const struct us48_cmic *u);		/* linkscan=2 and running: phylib is kicked, not polled */
+void us48_ls_port_add(struct us48_port *p);		/* phydev attached: PHY joins the scan */
+void us48_ls_port_del(struct us48_port *p);		/* before phy_disconnect */
 
 /* Per-lane RX restart without firmware download (13.3b): signal present but PCS unlocked. */
 int us48_tsc_rx_restart(struct us48_cmic *u, const struct port_cfg *c);
