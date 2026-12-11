@@ -1508,6 +1508,7 @@ static int us48_open(struct net_device *nd)
 	if (p->pl)
 		phylink_start(p->pl);	/* sfp TX enable; pcs_config sets the lane mode for the module in the cage */
 	us48_phy_start(p);
+	us48_stats_start(p);
 	return 0;
 }
 
@@ -1519,6 +1520,7 @@ static int us48_stop(struct net_device *nd)
 	if (p->pl)
 		phylink_stop(p->pl);
 	netif_stop_queue(nd);
+	us48_stats_stop(p);
 	us48_phy_stop(p);		/* link down (adjust_link: MAC off) + BMCR PDN; before link_lock (phydev -> link_lock) */
 	mutex_lock(&u->link_lock);
 	p->open = false;
@@ -1587,6 +1589,7 @@ static const struct net_device_ops us48_netdev_ops = {
 	.ndo_stop		= us48_stop,
 	.ndo_eth_ioctl		= phy_do_ioctl_running,
 	.ndo_start_xmit		= us48_xmit,
+	.ndo_get_stats64	= us48_stats64,
 	.ndo_tx_timeout		= us48_tx_timeout,
 	.ndo_set_mac_address	= us48_set_mac,
 	.ndo_validate_addr	= eth_validate_addr,
@@ -1658,6 +1661,7 @@ void us48_remove_common(struct us48_cmic *u)
 			us48_phy_disconnect(u->port[i]);
 		}
 	}
+	us48_stats_unit_exit(u);
 	us48_sw_unit_exit(u);
 	/* Stopped for good: ports that never opened still get the explicit abort. */
 	hrtimer_cancel(&u->poll_timer);
@@ -1873,6 +1877,7 @@ int us48_probe_common(struct device *dev, struct device *dma_dev, void __iomem *
 			dev_err(dev, "SerDes bring-up failed (%d): 10G links stay down\n", ret);
 	}
 	us48_pwr_restore(u);
+	us48_stats_unit_init(u);
 	for (i = 0; i < u->nports; i++) {
 		struct us48_port *p = u->port[i];
 
@@ -1924,6 +1929,7 @@ void us48_quiesce(struct us48_cmic *u)
 	int i;
 
 	schan_unit_set(u, false);
+	us48_stats_unit_exit(u);
 	us48_pwr_xe_stop(u);
 	hrtimer_cancel(&u->poll_timer);
 	if (u->irq_mode == 2)

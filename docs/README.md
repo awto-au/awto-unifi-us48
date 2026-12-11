@@ -45,6 +45,7 @@
 ## Switch driver and forwarding
 
 - [switchdev.md](switchdev.md): switchdev L2 offload in `us48_cmic`
+- [port-stats.md](port-stats.md): hardware port counters (stats64, `ethtool -S`) in `us48_cmic`
 - [switch-model.md](switch-model.md): Linux switch model
 - [phy.md](phy.md): copper PHYs: phylib drivers, auto power-down (#58, #204)
 - [cpu-port-policy.md](cpu-port-policy.md): CPU-port meters and CoS map

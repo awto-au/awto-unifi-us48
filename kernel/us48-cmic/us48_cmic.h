@@ -152,6 +152,7 @@ struct us48_port {
 	bool learning;			/* BR_LEARNING: PORT_TAB CML 8 while in br */
 	u16 rx_vid;			/* VLAN tag stripped on RX: vid, br->vid while bridged, none (0xffff) VLAN-aware */
 	struct us48_pvlan *pv;		/* bridge VLANs of the port (us48_cmic_sw.c) while in br; rtnl */
+	struct us48_pstats *hw;		/* hardware counters (us48_cmic_stats.c), NULL = CPU-path stats only */
 };
 
 struct us48_cmic {
@@ -179,6 +180,10 @@ struct us48_cmic {
 	u8 tsc_phy;			/* MIIM address of us48_tsc_rd/wr: 0 = TSC0_PHY; set only while holding mdio */
 	struct mutex link_lock;		/* copper bring-up / MAC up-down vs the link poll */
 	struct mii_bus *mdio_bus[2];	/* phylib: [1] internal MIIM bus 0 (GPHYs), [0] external bus 0 (octal) */
+	struct mutex stats_lock;	/* hardware counter reads + stats_nactive/stats_off (stats.c); above schan_seq */
+	struct delayed_work stats_work;
+	unsigned int stats_nactive, stats_tick;
+	bool stats_off;
 	u8 blk_ready;			/* bit = GPORT block whose block-wide init (+ octal top reset) ran */
 	u8 octal_off;			/* bit g = GPORT g octal powered down by pwrsave (us48_cmic_pwr.c); link_lock */
 	bool xe_off;			/* unit 0 XLPORT0 + TSC0 powered down by the gate (#143); link_lock */
@@ -309,6 +314,22 @@ int us48_higig_up(struct us48_cmic *u, const struct firmware *fw);
 void us48_higig_status(struct us48_cmic *u);
 
 bool us48_is_port(const struct net_device *nd);
+/* Hardware port counters (us48_cmic_stats.c, docs/port-stats.md, #220): stats64 + ethtool; start/stop from ndo_open/ndo_stop. */
+struct ethtool_stats;
+struct ethtool_pause_stats;
+struct rtnl_link_stats64;
+void us48_stats_unit_init(struct us48_cmic *u);	/* probe, after the port structs exist */
+void us48_stats_unit_exit(struct us48_cmic *u);	/* remove / quiesce: poll stopped for good */
+void us48_stats_start(struct us48_port *p);
+void us48_stats_stop(struct us48_port *p);
+void us48_stats64(struct net_device *nd, struct rtnl_link_stats64 *s);
+int us48_ethtool_sset_count(struct net_device *nd, int sset);
+void us48_ethtool_strings(struct net_device *nd, u32 sset, u8 *data);
+void us48_ethtool_stats(struct net_device *nd, struct ethtool_stats *es, u64 *data);
+void us48_ethtool_pause_stats(struct net_device *nd, struct ethtool_pause_stats *ps);
+#define US48_ETHTOOL_STATS_OPS \
+	.get_sset_count = us48_ethtool_sset_count, .get_strings = us48_ethtool_strings, \
+	.get_ethtool_stats = us48_ethtool_stats, .get_pause_stats = us48_ethtool_pause_stats
 /* phylib glue (us48_cmic_mdio.c, us48_cmic_phy.c, docs/phy.md): MDIO buses, PHY drivers, netdev attach. */
 struct us48_mdio {
 	struct us48_cmic *u;

@@ -398,6 +398,7 @@ static const struct ethtool_ops us48_copper_ethtool_ops = {
 	.nway_reset		= phy_ethtool_nway_reset,
 	.get_eee		= us48_get_eee,
 	.set_eee		= us48_set_eee,
+	US48_ETHTOOL_STATS_OPS,
 };
 
 void us48_phy_netdev_init(struct net_device *nd)
