@@ -23,7 +23,7 @@ struct ser_tbl {
 	u8 ctl_lo, ctl_w;		/* enable field of ctl */
 	u32 ctl;			/* <TABLE>_PARITY_CONTROL / ECC_CONTROL, 0 = none */
 	struct ser_st st[2];		/* PARITY/ECC status; dual parity: _0 and _1 (addr 0 = none) */
-	u32 mem; u16 mem_n; u8 mem_bits, mem_par;	/* table base (S-channel mem addr), entries, entry bits, EVEN_PARITY bit; mem = 0: not scrubbable */
+	u32 mem; u16 mem_n, mem_bits, mem_par;	/* table base (S-channel mem addr), entries, entry bits, EVEN_PARITY bit; mem = 0: not scrubbable */
 	u32 ptr; u8 ptr_lo, ptr_w, inst_lo, inst_w;	/* MMU: error pointer register (E2EFC: INST/PTR, IPMC: per-table index) */
 };
 struct ser_grp {

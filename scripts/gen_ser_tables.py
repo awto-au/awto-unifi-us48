@@ -178,7 +178,7 @@ def emit(groups, regs):
          "\tu8 ctl_lo, ctl_w;\t\t/* enable field of ctl */",
          "\tu32 ctl;\t\t\t/* <TABLE>_PARITY_CONTROL / ECC_CONTROL, 0 = none */",
          "\tstruct ser_st st[2];\t\t/* PARITY/ECC status; dual parity: _0 and _1 (addr 0 = none) */",
-         "\tu32 mem; u16 mem_n; u8 mem_bits, mem_par;\t/* table base (S-channel mem addr), entries, entry bits, EVEN_PARITY bit; mem = 0: not scrubbable */",
+         "\tu32 mem; u16 mem_n, mem_bits, mem_par;\t/* table base (S-channel mem addr), entries, entry bits, EVEN_PARITY bit; mem = 0: not scrubbable */",
          "\tu32 ptr; u8 ptr_lo, ptr_w, inst_lo, inst_w;\t/* MMU: error pointer register (E2EFC: INST/PTR, IPMC: per-table index) */",
          "};",
          "struct ser_grp {",
