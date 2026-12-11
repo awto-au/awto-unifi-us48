@@ -105,6 +105,7 @@ struct port_cfg {
 #define MAXPORTS	26		/* unit 1: 24 copper + 2 xe */
 
 struct us48_cmic;
+struct us48_ser;
 struct netlink_callback;
 
 /* One S-channel op under the unit owner's lock (unit 1: us48_pci_schan, shared with us48_pvtmon, #125). NULL = raw (unit 0). */
@@ -203,6 +204,7 @@ struct us48_cmic {
 	unsigned int tx_run;		/* end of the chain the engine runs; tx_tail..tx_run in flight */
 	unsigned int tx_tail;		/* oldest unreaped slot */
 	bool tx_stopped;		/* port queues stopped on ring full; reap wakes them once */
+	struct us48_ser *ser;		/* table parity/ECC detection (us48_cmic_ser.c), NULL = off */
 	struct us48_br br[US48_BR_MAX];	/* switchdev bridges on this unit; rtnl */
 	u8 l2_modid;			/* MODULE_ID of own ports in L2X/L2_USER_ENTRY (PORT_TAB.MY_MODID); rtnl */
 	int l2u_bpdu;			/* L2_USER_ENTRY index of the BPDU trap, -1 = none */
@@ -248,6 +250,14 @@ void us48_zc_kick(struct us48_cmic *u);			/* NAPI, end of poll: launch the TX ri
 int us48_zc_setup_tc(struct net_device *nd, enum tc_setup_type type, void *type_data);
 void us48_zc_unit_init(struct us48_cmic *u);		/* end of probe */
 void us48_zc_unit_exit(struct us48_cmic *u);		/* start of remove: flows of the unit gone, maps undone */
+
+/* Table parity/ECC error detection (us48_cmic_ser.c, docs/ser.md, #219): probe end / remove; unit 1 INTx hook; ethtool -S. */
+void us48_ser_unit_init(struct us48_cmic *u);
+void us48_ser_unit_exit(struct us48_cmic *u);
+bool us48_ser_irq(struct us48_cmic *u);
+int us48_ser_get_sset_count(struct net_device *nd, int sset);
+void us48_ser_get_strings(struct net_device *nd, u32 sset, u8 *data);
+void us48_ser_get_stats(struct net_device *nd, struct ethtool_stats *es, u64 *data);
 
 /* Second chip (unit 1, PCIe): SFP+ 1/2 plus copper test ports. */
 extern const struct port_cfg us48_unit1_cfgs[];

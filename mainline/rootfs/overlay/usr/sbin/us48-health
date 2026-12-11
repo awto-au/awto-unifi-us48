@@ -97,6 +97,9 @@ collect() {
 	fi
 	fq=$(rd "$R/sys/module/us48_fan/parameters/quiet")
 
+	# table parity/ECC events per unit (us48_cmic ser_events, #219): "0/0", "off" = detection not running
+	ser=$(rd "$R/sys/module/us48_cmic/parameters/ser_events")
+
 	# PCIe: RC Link Status (0x9012 = active) + unit 1 endpoint (14e4:8346) speed/width
 	rc=; ep=
 	for d in "$R"/sys/bus/pci/devices/*; do
@@ -171,7 +174,7 @@ esac
 
 line="us48-health up=$up boot=${BOOT:-na} cause=$(cause) rst=${rr:-na}(${rrn:-none}) cru=${cru:-na} prev=$PREV rec=$REC \
 img=$IMAGE_ID kern=$kern#$kbuild uboot=$ubn ubcrc=$ubcrc kslot=$kname kcrc=$kcrc kdcrc=$kdcrc \
-jedec=${jedec:-none} pcie=$pcie die=${die#,} lm75=${lm#,} fan=$fan fanerr=$fanerr quiet=${fq:-na} poe=$poe"
+jedec=${jedec:-none} pcie=$pcie die=${die#,} lm75=${lm#,} fan=$fan fanerr=$fanerr quiet=${fq:-na} ser=${ser:-na} poe=$poe"
 echo "$line"
 if [ "$MODE" = boot ]; then
 	echo "$line" > "$R/run/us48-health.last"

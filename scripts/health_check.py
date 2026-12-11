@@ -34,11 +34,11 @@ results: list[tuple[str, str, str]] = []
 SAMPLE_OLD = ("us48-health up=61.2 boot=7 cause=reboot rst=0x00000002(soft) cru=0x00000000 prev=clean rec=ram "
               "img=a1b2c3d_20261118-120000 kern=7.4.0-rc1-norm#12 uboot=awto-uboot_2026.01 ubcrc=e325f81a kslot=us48-mainline "
               "kcrc=0df9acc3 kdcrc=06881787 jedec=c22019 pcie=rc:0x9012,ep:5.0_GT/s_PCIe_x2 die=die0:70.2,die1:62.0 "
-              "lm75=48:41.5,49:43.0,4a:40.0,4b:39.0 fan=L0/0x00 fanerr=0 quiet=Y poe=12/12 fw=0x15:12")
+              "lm75=48:41.5,49:43.0,4a:40.0,4b:39.0 fan=L0/0x00 fanerr=0 quiet=Y ser=0/0 poe=12/12 fw=0x15:12")
 SAMPLE_NEW = ("us48-health up=58.9 boot=9 cause=wdt rst=0x00000001(wdt) cru=0x00000001 prev=unclean rec=ram "
               "img=a1b2c3d_20261118-120000 kern=7.4.0-rc1-norm#12 uboot=awto-uboot_2026.01 ubcrc=ffff0000 kslot=us48-mainline "
               "kcrc=0df9acc3 kdcrc=06881787 jedec=c22019 pcie=rc:0x9012,ep:5.0_GT/s_PCIe_x2 die=die0:98.5,die1:62.0 "
-              "lm75=48:41.5,49:61.0,4a:40.0,4b:39.0 fan=L0/0x00 fanerr=2 quiet=Y poe=11/12 fw=0x15:11")
+              "lm75=48:41.5,49:61.0,4a:40.0,4b:39.0 fan=L0/0x00 fanerr=2 quiet=Y ser=0/0 poe=11/12 fw=0x15:11")
 
 
 def log(msg: str) -> None:
@@ -98,6 +98,13 @@ def check_one(tag: str, d: dict) -> None:
         res("FAIL", f"{tag}:fan", f"fan={d.get('fan')} fanerr={d.get('fanerr')}")
     else:
         res("PASS", f"{tag}:fan", f"fan={d['fan']} errors 0")
+    ser = d.get("ser", "na")
+    if ser == "na":
+        res("WARN", f"{tag}:ser", "no us48_cmic ser_events (module not loaded or older image)")
+    elif ser == "off":
+        res("WARN", f"{tag}:ser", "table parity/ECC detection off (ser_detect=0)")
+    else:
+        res("PASS" if set(ser) <= set("0/") else "FAIL", f"{tag}:ser", f"table parity/ECC events unit0/unit1 {ser}")
     pc = d.get("pcie", "none")
     try:
         sta = int(pc.split("rc:")[1].split(",")[0], 16)

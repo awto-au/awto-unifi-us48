@@ -211,6 +211,9 @@ static const struct ethtool_ops xe_ethtool_ops = {
 	.get_link_ksettings = xe_get_ksettings,
 	.set_link_ksettings = xe_set_ksettings,
 	.nway_reset = xe_nway_reset,
+	.get_sset_count = us48_ser_get_sset_count,
+	.get_strings = us48_ser_get_strings,
+	.get_ethtool_stats = us48_ser_get_stats,
 };
 
 /* Unit 1: DT child "cmic" of the endpoint (aux device node). Unit 0's platform device has no node: by path. */
