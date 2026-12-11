@@ -9,7 +9,9 @@ LLDP_TX_S=1
 LLDP_HOLD=4
 [ -r /etc/peerwatch.conf ] && . /etc/peerwatch.conf	# key=value lines only
 mkdir -p /run/lldpd
-lldpd -I 'ge*,xe*' || { echo "us48-lldpd: start failed rc=$?" > /dev/kmsg; exit 1; }
+PAT='ge*,xe*'
+for p in $(cat /config/us48-ports-solo 2>/dev/null); do PAT="$PAT,!$p"; done	# solo (loop-cable) ends stay silent: their LLDP would cross the cable into the bridge
+lldpd -I "$PAT" || { echo "us48-lldpd: start failed rc=$?" > /dev/kmsg; exit 1; }
 # the control socket appears after the fork; lldpcli retries inside its own connect
 lldpcli configure lldp tx-interval "$LLDP_TX_S" || echo "us48-lldpd: tx-interval failed rc=$?" > /dev/kmsg
 lldpcli configure lldp tx-hold "$LLDP_HOLD" || echo "us48-lldpd: tx-hold failed rc=$?" > /dev/kmsg
