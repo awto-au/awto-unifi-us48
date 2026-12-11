@@ -15,7 +15,9 @@ struct bcm_cmic_unit {
 	/* optional: runs every bcm_cmic_schan_op of this unit (Linux: the owner's S-channel lock, #125); calls bcm_cmic_schan_raw */
 	int (*schan_op)(struct bcm_cmic_unit *u, u32 op, u32 blk, u32 addr, u32 *data, int words, u32 *ack);
 	u32 err_ctrl;		/* SCHAN_CTRL at the last failed bcm_cmic_schan_raw (caller holds the unit lock) */
-	void *priv;		/* schan_op context */
+	/* optional: brackets every MIIM transaction of this unit (Linux: pauses the CMIC linkscan engine, #227) */
+	void (*miim_hold)(struct bcm_cmic_unit *u, bool hold);
+	void *priv;		/* schan_op / miim_hold context */
 };
 
 /* CMC0 offsets, driver-internals 1 */

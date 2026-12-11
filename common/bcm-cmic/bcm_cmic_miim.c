@@ -13,7 +13,7 @@
  * on ge1 under Linux, 2026-11-14), so use its bound. Expiry = log + -ETIMEDOUT. */
 #define MIIM_WAIT_US	65
 
-int bcm_cmic_miim_read(struct bcm_cmic_unit *u, bool internal, u32 bus, u32 phy, u32 reg, u16 *val)
+static int miim_read(struct bcm_cmic_unit *u, bool internal, u32 bus, u32 phy, u32 reg, u16 *val)
 {
 	u32 stat = 0;
 	int i;
@@ -41,7 +41,7 @@ int bcm_cmic_miim_read(struct bcm_cmic_unit *u, bool internal, u32 bus, u32 phy,
 
 #define MIIM_WR_START	BIT(0)
 
-int bcm_cmic_miim_write(struct bcm_cmic_unit *u, bool internal, u32 bus, u32 phy, u32 reg, u16 val)
+static int miim_write(struct bcm_cmic_unit *u, bool internal, u32 bus, u32 phy, u32 reg, u16 val)
 {
 	u32 stat = 0;
 	int i;
@@ -63,6 +63,31 @@ int bcm_cmic_miim_write(struct bcm_cmic_unit *u, bool internal, u32 bus, u32 phy
 		return -ETIMEDOUT;
 	}
 	return 0;
+}
+
+/* Linux pauses the CMIC linkscan engine around each transaction (same MIIM master, #227); u-boot leaves the hook NULL. */
+int bcm_cmic_miim_read(struct bcm_cmic_unit *u, bool internal, u32 bus, u32 phy, u32 reg, u16 *val)
+{
+	int ret;
+
+	if (u->miim_hold)
+		u->miim_hold(u, true);
+	ret = miim_read(u, internal, bus, phy, reg, val);
+	if (u->miim_hold)
+		u->miim_hold(u, false);
+	return ret;
+}
+
+int bcm_cmic_miim_write(struct bcm_cmic_unit *u, bool internal, u32 bus, u32 phy, u32 reg, u16 val)
+{
+	int ret;
+
+	if (u->miim_hold)
+		u->miim_hold(u, true);
+	ret = miim_write(u, internal, bus, phy, reg, val);
+	if (u->miim_hold)
+		u->miim_hold(u, false);
+	return ret;
 }
 
 /*
