@@ -37,7 +37,7 @@
 
 - Management reachable from all ports: finding 1. Mgmt addresses: ge1 192.168.25.207 (`S04us48-net:28`), br0 192.168.25.210 (`S06us48-bridge:34`).
 - CPU-port exposure: no meters applied; flooding any port at line rate (broadcast/unknown-unicast to CPU, ARP, LLDP) reaches the CPU and the single A9. Stock programs per-CoS meters on port 0 (decoded in `docs/cpu-port-policy.md`); granularity source for HR2 unknown there. Tracked in #71. Sev med.
-- Bridge is VLAN-unaware, STP on (loop safe), no storm control, no port isolation, no 802.1X/MAC lock. Sev low for a lab unit.
+- Bridge is VLAN-unaware, STP on (loop safe), HW storm control per port ([storm-control.md](storm-control.md)), no port isolation, no 802.1X/MAC lock. Sev low for a lab unit.
 - IPv6 disabled on all ports (`S04`, `S06`): smaller RA/ND attack surface. Positive.
 
 ## Decisions for Dan
