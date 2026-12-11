@@ -1834,7 +1834,6 @@ int us48_probe_common(struct device *dev, struct device *dma_dev, void __iomem *
 		dev_info(dev, "unit %u: dma_irq=0, polling every %d us (#170)\n", modid, POLL_NS / 1000);
 	}
 	us48_sw_unit_init(u);
-	us48_storm_unit_init(u);
 	ret = us48_mdio_register(u);	/* copper PHYs probe here and power down (BMCR PDN) until their netdev opens */
 	if (ret)
 		return ret;
@@ -1872,7 +1871,6 @@ int us48_probe_common(struct device *dev, struct device *dma_dev, void __iomem *
 			nd->sysfs_groups[0] = &us48_xe_group;
 		}
 		nd->sysfs_groups[3] = us48_learn_group();
-		nd->sysfs_groups[1] = &us48_storm_group;
 		netif_carrier_off(nd);
 	}
 
@@ -1898,6 +1896,7 @@ int us48_probe_common(struct device *dev, struct device *dma_dev, void __iomem *
 	}
 	us48_led_chain_cfg(u);	/* SDK order: _hurricane2_ledup_init before _soc_hu2_power_Optimize */
 	us48_pwr_save(u);
+	us48_storm_unit_init(u);	/* after the ports exist */
 	if (!sbus(u, 0x0b, BLK_IPIPE, EPC_LINK_BMAP_64, link, 2)) {
 		for (i = 0; i < u->nports; i++)
 			link[0] |= BIT(u->port[i]->cfg->lport);

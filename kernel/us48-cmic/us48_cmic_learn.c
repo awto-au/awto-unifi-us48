@@ -226,11 +226,21 @@ static struct attribute *learn_attrs[] = {
 	&dev_attr_l2_moves.attr,
 	NULL
 };
-static const struct attribute_group learn_group = { .attrs = learn_attrs };
+/* netdev has one free sysfs group slot ([3]); learn + storm (#221) attrs share it */
+static struct attribute *extra_attrs[8];
+static struct attribute_group extra_group = { .attrs = extra_attrs };
 
 const struct attribute_group *us48_learn_group(void)
 {
-	return &learn_group;
+	int i, n = 0;
+
+	if (!extra_attrs[0]) {
+		for (i = 0; learn_attrs[i]; i++)
+			extra_attrs[n++] = learn_attrs[i];
+		for (i = 0; us48_storm_attrs[i]; i++)
+			extra_attrs[n++] = us48_storm_attrs[i];
+	}
+	return &extra_group;
 }
 
 /* ethtool -S values for the stats owner: order = us48_learn_stat_names */
