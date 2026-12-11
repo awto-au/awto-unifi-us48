@@ -48,7 +48,7 @@
 3. Storm control (#16): `STORM_CONTROL_METER_*` + per-port rates via devlink/tc; replaces `storm_watch.py` relay cut.
 4. TCAM SER engine + mem scan (#3, #4): after #1; covers L2_USER_ENTRY (BPDU trap), FP_TCAM, L3_DEFIP, VLAN_SUBNET, CPU_COS_MAP.
 5. S-channel / PCI error IRQs (#6): STAT0/STAT1 bits already behind `us48-cmic-irq`; add error handlers (S).
-6. Learn limits + station-move trap (#15): per-port `mac_learn_limit`, `bridge link set learning_limit`.
+6. Learn limits + station-move trap (#15): per-port limit + move counters in sysfs (#226, switchdev.md "Learn limit"); no kernel `learning_limit` attr yet, no move trap.
 7. Linkscan latency (#10): PHY/SFP IRQ or CMIC HW linkscan instead of 300 ms / 1 s polls.
 8. Port monitor UniMAC lock-up recovery (#12): needs a stock-behaviour check first (Unknown if started).
 9. CPU queue meters (#18) and FP/ACL (#17): feature work, not reliability.

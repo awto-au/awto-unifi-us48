@@ -375,15 +375,25 @@ void us48_sw_port_reapply(struct us48_port *p);	/* after copper bring-up rewrote
 int us48_sw_parent_id(struct net_device *nd, struct netdev_phys_item_id *ppid);
 int us48_sw_fdb_dump(struct sk_buff *skb, struct netlink_callback *cb, struct net_device *dev,
 		     struct net_device *filter_dev, int *idx);
+void us48_sw_port_flush_dynamic(struct us48_port *p);	/* learn limit set: flush the port's dynamic L2X entries; rtnl */
 /* Stage 2: stacking tables on both units (HiGig links up first); one hwdom, cross-unit bridges in HW. No rtnl held. */
 int us48_sw_stack_up(struct us48_cmic *u0, struct us48_cmic *u1);
 #else
 static inline int us48_sw_stack_up(struct us48_cmic *u0, struct us48_cmic *u1) { return -EOPNOTSUPP; }
+static inline void us48_sw_port_flush_dynamic(struct us48_port *p) { }
 static inline int us48_sw_init(void) { return 0; }
 static inline void us48_sw_exit(void) { }
 static inline void us48_sw_unit_init(struct us48_cmic *u) { }
 static inline void us48_sw_unit_exit(struct us48_cmic *u) { }
 static inline void us48_sw_port_reapply(struct us48_port *p) { }
 #endif
+
+/* Learn limit + station moves (us48_cmic_learn.c, #226): sysfs group for sysfs_groups[3]; event hook per L2_MOD_FIFO entry (rtnl). */
+const struct attribute_group *us48_learn_group(void);
+void us48_learn_event(struct us48_cmic *u, const u32 *f);
+/* ethtool -S rows for the stats owner: names + values in the same order (US48_LEARN_NSTATS u64). */
+#define US48_LEARN_NSTATS	2
+extern const char us48_learn_stat_names[US48_LEARN_NSTATS][ETH_GSTRING_LEN];
+void us48_learn_stats(struct us48_port *p, u64 *data);
 
 #endif

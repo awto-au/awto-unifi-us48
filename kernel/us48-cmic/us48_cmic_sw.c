@@ -566,6 +566,12 @@ static void port_flush(struct us48_port *p, struct us48_br *b, bool all)
 			    f.n, ret ? ", walk FAILED" : "");
 }
 
+void us48_sw_port_flush_dynamic(struct us48_port *p)
+{
+	if (p->br)
+		port_flush(p, p->br, false);
+}
+
 /*
  * TCAM X/Y encoding of KEY 1:69 / MASK 70:69 (HR2 xy_tcam + xy_tcam_direct, 40 nm): K0 = KEY & MASK in KEY,
  * K1 = KEY | ~MASK in MASK (SDK soc/common/mem.c _soc_mem_tcam_dm_to_xy). Raw data/mask: unmasked bits must be 0.
@@ -871,6 +877,7 @@ static void l2mod_apply(struct us48_cmic *u, const u32 *f)
 	for (i = 0; i < 4; i++)
 		e[i] = f[i] >> LM_L2_ENTRY | f[i + 1] << (32 - LM_L2_ENTRY);
 	e[3] &= GENMASK(100 - 96, 0);
+	us48_learn_event(u, f);
 	switch (ent_get(f, LM_OPERATION)) {
 	case LM_LEARN:
 	case LM_INSERT:

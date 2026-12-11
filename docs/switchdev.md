@@ -92,6 +92,37 @@ Linux bridge -> ASIC mapping for both BCM5334x units; base for the L3/NAT offloa
 - Carrier loss (`linkdown` step): bridge sets the port DISABLED -> STP attr -> `port_flush` dynamic (the SDK linkscan `bcm_l2_addr_delete_by_port` equivalent, L2X TABLE_DELETE 0x26 per entry), static kept. Admin down of ge8: flush logged 228 ms after the command (one 16384-entry walk). Far-end admin down powers the far PHY down (#133, driver-internals 12.7): ge8 link down +1.1-1.3 s, flush +1.2-1.4 s (2026-11-19). Station-move test needs a second cable (#138).
 - MODULE_ID: both units program PORT_TAB.MY_MODID = unit modid (unit 1: 1) and EGR_PORT.MY_MODID + EN_EFILTER 1 at probe (`port_modid_efilter`, #136, #200; cold init leaves unit 1 at 0). The L2X/L2_USER_ENTRY fields use MY_MODID read at the first join (`l2_modid_check`); the switch id keeps modid.
 
+## Learn limit + station moves (#226, `us48_cmic_learn.c`)
+
+- Kernel 7.4-rc1 (`tmp/linux-mainline`) has no switchdev learning-limit attr and no `IFLA_BRPORT_LEARNING_LIMIT`: interface = per-netdev sysfs (`/sys/class/net/<port>/`):
+  - `learn_limit`: `off` | `<n> [drop] [cpu]`, n 0..16382; read-back from the table
+  - `learn_count`: `PORT_OR_TRUNK_MAC_COUNT[128 + lport]`
+  - `l2_moves`: `in <n> out <n>` since module load
+- ethtool -S rows: `us48_learn_stat_names` / `us48_learn_stats()` (`l2_move_in`, `l2_move_out`), merged by the stats owner; not wired to an ethtool_ops here.
+- Limit HW (regdb `hr2_mems.tsv` / `hr2_regs.tsv`; SDK `bcm/esw/l2.c` `_bcm_tr_l2_learn_limit_set`, `_bcm_enduro_l2_learn_limit_init`):
+
+| Item | Addr / index | Fields |
+|---|---|---|
+| `PORT_OR_TRUNK_MAC_LIMIT` | 10 `0x1c240000` + 128 + lport, 3 w, 158 entries | LIMIT 2:15, OVER_LIMIT_DROP 1, OVER_LIMIT_TOCPU 0 |
+| `PORT_OR_TRUNK_MAC_COUNT` | 10 `0x1c200000` + 128 + lport, 1 w | COUNT 0:15 |
+| `VLAN_OR_VFI_MAC_LIMIT` | 10 `0x1c2c0000` + vid, 3 w, 4096 entries | same fields |
+| `SYS_MAC_LIMIT_CONTROL` | 10 `0x1e000300` | ENABLE 17, SYS_LIMIT 2:15, SYS_OVER_LIMIT_DROP 1, SYS_OVER_LIMIT_TOCPU 0; stock cold init writes 0xfffc (ENABLE 0) |
+| `L2X.LIMIT_COUNTED` | bit 95 | set by HW on counted entries |
+
+- Sequence on the first limit of a unit: every PORT and VLAN limit entry = 16383 (SDK Enduro/HR init; reset 0 would block all once ENABLE), then the port entry, `SYS ENABLE` 1, then the port's dynamic L2X entries flushed (earlier entries have LIMIT_COUNTED 0). Last limit off: `ENABLE` 0.
+- Over-limit action: DROP and TOCPU as the SDK flags `BCM_L2_LEARN_LIMIT_ACTION_DROP/CPU`; neither = not learned only. Effects on frames are not in the SDK source here: board test below.
+- Station move: L2_MOD_FIFO entry OPERATION LEARN (5) or INSERT (3) with STATION_MOVE (bit 161); new port = L2_ENTRY_DATA PORT_NUM/MODULE_ID/T (fifo bits 82/88/95), old port = REPLACED_ASSOC_DATA (fifo bits 121/127/134, assoc data = L2X bit 62 on). Counted for own-module, non-trunk ports only; the peer unit counts its own.
+- CML_FLAGS_MOVE stays = CML_FLAGS_NEW (8). CML bits (SDK `_bcm_trx_port_cml_flags2hw`): 0 no forward, 1 copy to CPU, 2 pending, 3 ARL learn. A move policy (e.g. 0 = keep the old port) is not wired: HW effect unverified.
+- Not covered: VLAN limit and system limit interfaces, trunk limits, the FIFO ops 11-13 (MAC_LIMIT_DELETE_FOR_*), "StationMoveOverLearnLimitToCpu" (stock string, no register found).
+- Limits are not reset on module unload (cold init at probe resets the unit; unverified).
+- Board test plan (module reload only): `ge8/ge17/ge32/ge41` down first, never rebuild br0 with them up; private port pair, 3-4 source MACs from a netns host:
+  - `learn_limit` unset: read `learn_count` while learning 4 MACs
+  - `learn_limit` 2 (no action), 2 then 4 MACs: count stops at 2, bridge fdb shows 2 on the port, frames still reach the far end
+  - add `drop`, then `cpu`: which frames pass; CPU RX count
+  - `off`: count semantics, MACs learn again
+  - move: same MAC from the second port: `l2_moves` in +1 on the new port, out +1 on the old; bridge fdb follows
+  - index check: `learn_count` of the tested port changes, no other port's does
+
 ## offload_fwd_mark
 
 - Set on every frame from an offloaded port: the ASIC already delivered known unicast, and flooded unknown/broadcast/multicast to the unit's other members (+ CPU).

@@ -1868,6 +1868,7 @@ int us48_probe_common(struct device *dev, struct device *dma_dev, void __iomem *
 		} else {
 			nd->sysfs_groups[0] = &us48_xe_group;
 		}
+		nd->sysfs_groups[3] = us48_learn_group();
 		netif_carrier_off(nd);
 	}
 
