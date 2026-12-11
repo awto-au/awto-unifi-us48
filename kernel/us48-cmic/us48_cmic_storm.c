@@ -182,9 +182,8 @@ static ssize_t storm_meters_show(struct device *d, struct device_attribute *attr
 }
 static DEVICE_ATTR_RO(storm_meters);
 
-static struct attribute *us48_storm_attrs[] = {
+struct attribute *us48_storm_attrs[] = {
 	&dev_attr_storm_ctl.attr,
 	&dev_attr_storm_meters.attr,
 	NULL
 };
-const struct attribute_group us48_storm_group = { .attrs = us48_storm_attrs };

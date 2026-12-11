@@ -370,7 +370,7 @@ void us48_led_pre_reset(void __iomem *cmic, int unit);	/* before the cold-init C
 void us48_led_unit_exit(struct us48_cmic *u);
 void us48_led_chain_cfg(struct us48_cmic *u);	/* XLPORT LED chain delay, after an XLPORT power-up */
 /* Storm control meters (us48_cmic_storm.c, docs/storm-control.md, #221): programmed per unit at probe; per-port sysfs group. */
-extern const struct attribute_group us48_storm_group;
+extern struct attribute *us48_storm_attrs[];
 void us48_storm_unit_init(struct us48_cmic *u);
 /* switchdev L2 offload, stage 1 (us48_cmic_sw.c, docs/switchdev.md); rtnl held unless noted. */
 #if IS_ENABLED(CONFIG_NET_SWITCHDEV)
