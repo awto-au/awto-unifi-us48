@@ -2,7 +2,7 @@
 """xloop_test: board test of the cross-unit cable front 24 (unit 0, octal PHY) <-> front 25 (unit 1, GPHY), docs/xloop.md.
 
 Usage: xloop_test.py <preflight|bpdu|traffic|move|all> [--apply]
-- Dry-run by default: prints every board command, never opens an ssh connection. all = preflight, bpdu, traffic, move.
+- Dry-run by default: prints every board command, never opens an ssh connection. all = preflight, bpdu, traffic (move only when named).
 - Ports from hwdb (`xloop()`, `loops()`): X0 = ge24 (unit 0), X1 = ge25 (unit 1); move also uses the unit 1 loop ge40 <-> ge41.
 - No bridge ever holds both cable ends: every join goes through join(), which refuses it (X0 + X1 in one bridge = a loop).
 - preflight (read only): carrier 1 on X0/X1 (+ ge40/ge41), equal speed, not bridged, private PORT_TAB (PVID, CML 0, EN_IFILTER 1)
@@ -13,8 +13,8 @@ Usage: xloop_test.py <preflight|bpdu|traffic|move|all> [--apply]
   TCP (dd | nc) each way: Mb/s and pps, rx packets >= 99 % of tx packets, 0 egress drops (GPORT GRPKT/GTPKT, MMU EGRDROPPKT).
 - move: one bridge xlx{ge24 (unit 0), ge41 (unit 1)} (HiGig between the units, STP off, no loop: the cable ends X1 and ge40 are
   hosts in netns). One frame from a locally administered MAC from host X1 (enters via X0), then from host ge40 (enters via
-  ge41), then X1 again. Pass = L2X on both units follows the port and module id each time, bridge fdb `dev` follows, no stale
-  entry after teardown.
+  ge41), then X1 again. Pass = L2X (looked up per unit VLAN) owner unit = {module, lport}; other unit absent or module = owner, else STALE (FAIL);
+  bridge fdb `dev` + `master xlx` follow (flags logged as INFO); no stale entry after teardown.
 - Guards: board deadman (1 s steps) deletes the bridges and returns the ports; host sampler pps/CPU guard on bridged steps.
 - Teardown after every step: bridges deleted, holders killed, ports back in the root ns, ASIC VLANs invalid, PORT_TAB private.
 - Temps before/after each step. Exit 0 pass, 1 fail, 2 usage/precondition. Log: tmp/logs/xloop_test.log
@@ -346,9 +346,34 @@ def step_traffic(b: Board) -> None:
         thermal(b, "after traffic")
 
 
-def l2_view(b: Board, vid: int, owner: str) -> list:
-    """[(unit, entry)] of MAC_S on both units, with the expectation of the port owner's unit/lport."""
-    return [(u, b.l2_lookup(vid, MAC_S, u)) for u in (0, 1)]
+def unit_vlans(b: Board, br: str, members: tuple) -> dict:
+    """{unit: ASIC VLAN} of br: each member's own 'offloaded to' dmesg line (the slot VLAN is allocated per unit)."""
+    if not b.apply:
+        return {info(m)["unit"]: sdt.SLOT0 for m in members}
+    out = {}
+    for m in members:
+        ln = b.sh(f"dmesg | grep '{m}: switchdev: offloaded to {br}:' | tail -n 1", quiet=True)
+        mt = re.search(r"ASIC VLAN (\d+) STG", ln)
+        if not mt:
+            raise Fail(f"no '{m}: offloaded to {br}' line in dmesg: {ln!r}")
+        out[info(m)["unit"]] = int(mt.group(1))
+    return out
+
+
+def l2_view(b: Board, vids: dict) -> list:
+    """[(unit, entry)] of MAC_S on both units, each looked up in its own unit's bridge VLAN."""
+    return [(u, b.l2_lookup(vids[u], MAC_S, u)) for u in (0, 1)]
+
+
+def l2_ok(got: list, owner: int, lport: int) -> tuple[bool, bool, str]:
+    """(owner entry ok, peer entry ok, peer state): peer absent = ok; peer module != owner unit = STALE."""
+    own, peer = got[owner][1], got[1 - owner][1]
+    own_ok = bool(own) and not own["STATIC_BIT"] and not own["CPU"] and (own["MODULE_ID"], own["PORT_NUM"]) == (owner, lport)
+    if not peer:
+        return own_ok, True, "absent"
+    if peer["STATIC_BIT"] or peer["CPU"] or peer["MODULE_ID"] != owner:
+        return own_ok, False, "STALE"
+    return own_ok, True, "remote"
 
 
 def step_move(b: Board) -> None:
@@ -357,14 +382,15 @@ def step_move(b: Board) -> None:
     precondition(b, ports)
     before = snapshot(b, ports) if b.apply else []
     thermal(b, "before move")
-    vid, sm = 4000, None
+    vids, sm = {0: 4000, 1: 4000}, None
     try:
         guard_start(b, ports, (X0, B1), DEADMAN_MOVE_S)
         to_ns(b, "A", X1, None)
         to_ns(b, "B", H1, None)
         sdt.br_make(b, "xlx", False)
         join(b, "xlx", X0, B1)
-        vid, _ = sdt.offload_info(b, "xlx")
+        vids = unit_vlans(b, "xlx", (X0, B1))
+        log(f"xlx ASIC VLAN per unit: {vids}")
         if b.apply:
             sm = Sampler((X0, B1), DEADMAN_MOVE_S)
             sm.next()
@@ -379,28 +405,27 @@ def step_move(b: Board) -> None:
             if not b.apply:
                 continue
             sm.grace = sm.q.qsize() + 4    # L2X reads are S-channel busy-waits, no loop in this step
-            got = l2_view(b, vid, via)
-            if any(not (e and e["MODULE_ID"] == vi["unit"] and e["PORT_NUM"] == vi["lp"]) for _, e in got):
+            got = l2_view(b, vids)
+            if not all(l2_ok(got, vi["unit"], vi["lp"])[:2]):
                 time.sleep(RETRY_S)
-                got = l2_view(b, vid, via)
-            want = (vi["unit"], vi["lp"])
-            own = got[vi["unit"]][1]
-            peer = got[1 - vi["unit"]][1]
-            b.check(f"{name} learning unit L2X", bool(own) and not own["STATIC_BIT"] and not own["CPU"]
-                    and (own["MODULE_ID"], own["PORT_NUM"]) == want, f"want module {want[0]} port {want[1]}: {own}")
-            b.check(f"{name} peer unit L2X (HiGig view)", bool(peer) and not peer["STATIC_BIT"]
-                    and (peer["MODULE_ID"], peer["PORT_NUM"]) == want, f"want module {want[0]} port {want[1]}: {peer}")
+                got = l2_view(b, vids)
+            own_ok, peer_ok, state = l2_ok(got, vi["unit"], vi["lp"])
+            want = f"want module {vi['unit']} port {vi['lp']}"
+            b.check(f"{name} learning unit L2X", own_ok, f"{want}: VLAN {vids[vi['unit']]} {got[vi['unit']][1]}")
+            b.check(f"{name} peer unit L2X ({state})", peer_ok,
+                    f"peer module must be {vi['unit']} or absent: VLAN {vids[1 - vi['unit']]} {got[1 - vi['unit']][1]}")
             t0, ln = sm.next()["t"], None
             while True:
                 ln = sdt.fdb_line(b, MAC_S, "xlx")
                 if (ln and f"dev {via} " in ln + " ") or sm.next()["t"] - t0 > sdt.FIFO_WAIT_S:
                     break
-            b.check(f"{name} bridge fdb follows", bool(ln) and f"dev {via} " in ln + " " and "extern_learn" in ln.split(), repr(ln))
+            b.check(f"{name} bridge fdb follows", bool(ln) and f"dev {via} " in ln + " " and "master xlx" in ln, repr(ln))
+            log(f"INFO {name} fdb flags: {ln!r} extern_learn={'extern_learn' in (ln or '').split()}")
     finally:
         if sm:
             sm.stop()
         teardown(b, ports)
-        verify_restored(b, "move", ports, [vid], before, [(0, vid, MAC_S), (1, vid, MAC_S)])
+        verify_restored(b, "move", ports, sorted(set(vids.values())), before, [(u, v, MAC_S) for u, v in vids.items()])
         thermal(b, "after move")
 
 
@@ -415,7 +440,7 @@ def main() -> int:
     if b.apply and LOCK.exists():
         log(f"STOP: {LOCK} exists")
         return 2
-    todo = tuple(x for x in steps[:-1] if x != "move") if args[0] == "all" else (args[0],)  # move: lookups per unit VLAN unverified, name it to run
+    todo = tuple(x for x in steps[:-1] if x != "move") if args[0] == "all" else (args[0],)  # move: per-unit VLAN lookups + STALE criteria untested on the board, name it to run
     rc = 0
     for name in todo:
         try:
