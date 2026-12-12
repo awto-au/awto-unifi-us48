@@ -1887,6 +1887,7 @@ int us48_probe_common(struct device *dev, struct device *dma_dev, void __iomem *
 		dev_info(dev, "unit %u: dma_irq=0, polling every %d us (#170)\n", modid, POLL_NS / 1000);
 	}
 	us48_err_init(u);
+	us48_prof_unit_init(u);		/* unit 1: stock MMU / egress / E2EFC profile (#231) */
 	us48_sw_unit_init(u);
 	ret = us48_mdio_register(u);	/* copper PHYs probe here and power down (BMCR PDN) until their netdev opens */
 	if (ret)
