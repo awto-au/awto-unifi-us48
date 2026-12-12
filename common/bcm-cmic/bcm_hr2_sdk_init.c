@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * HR2 init phases written from the OpenBCM 6.5.16 SDK (src/soc/esw/hurricane2.c), not replayed from the stock trace (#233):
- * A5 soc_hu2_init_port_mapping, A7/A8 soc_hurricane2_misc_init, A9 _soc_hu2_tdm_init + mmu_init head, A10 soc_hurricane2_mmu_init.
+ * A5 soc_hu2_init_port_mapping, A7/A8 soc_hurricane2_misc_init, A9 _soc_hu2_tdm_init + mmu_init head, A10 soc_hurricane2_mmu_init,
+ * A11/B2/B3/B5 port/VLAN/STG/stat defaults (bcm/esw port.c, vlan.c, stg.c; values from the stock trace where the SDK constant is not located).
  * Map and deviations from the stock trace: docs/sdk-init-map.md.
  * Shared by awto-uboot and the Linux module; verified offline by scripts/init_oracle.py.
  */
@@ -544,5 +545,315 @@ int bcm_hr2_tdm_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
 	wreg(&s, BLK_IPIPE, HR2_IP_TO_CMICM_CREDIT_TRANSFER_OFFS,
 	     HR2_IP_TO_CMICM_CREDIT_TRANSFER_TRANSFER_ENABLE_MASK |
 	     FIELD_PREP(HR2_IP_TO_CMICM_CREDIT_TRANSFER_NUM_OF_CREDITS_MASK, SDK_CMICM_CREDITS));
+	return s.bad;
+}
+
+/* ---- A11 / B2 / B3 / B5: port tables, TPIDs, VLAN/STG defaults, counters (bcm_esw_port_init, bcm_esw_vlan_init, bcm_stat_init) ---- */
+
+#define MEM_BASE(m)		HR2_MEM_##m##_BASE
+#define MEM_WORDS(m)		((HR2_MEM_##m##_BYTES + 3) / 4)
+#define MAX_ENTRY_WORDS		8
+#define FSET(w, m, f, v)	fset(w, HR2_MEM_##m##_##f##_BP, HR2_MEM_##m##_##f##_LEN, v)
+
+#define SDK_DEFAULT_VLAN	1
+#define SDK_TPID_ENABLE		BIT(0)		/* outer TPID index 0 = 0x8100 (_bcm_tr2_system_tpid_init) */
+#define SDK_INNER_TPID		0x8100
+#define SDK_CML_SWITCH		0x8		/* PVP_CML_SWITCH: hw learn and forward (firebolt/port.c:896) */
+#define SDK_PRI_MAPPING		0xfac688	/* identity pri/cfi re-mapping (firebolt/port.c:880) */
+#define SDK_VT_KEY_OVID		4		/* VLXLT_HASH_KEY_TYPE_OVID / _IVID: enum not fetched, stock value */
+#define SDK_VT_KEY_IVID		5
+#define SDK_ACT_ADD		1		/* bcmVlanAction*: none 0, add 1, replace 2, delete 3 (stock values) */
+#define SDK_ACT_REPLACE		2
+#define SDK_ACT_DELETE		3
+#define SDK_STP_FORWARD		3
+#define SDK_SYS_MAC_LIMIT	0x3fff
+#define SDK_CNT_MAX_SIZE	0x5ee		/* 1518 */
+#define SDK_STG_DEFAULT		1
+
+static void fset(u32 *w, unsigned int bp, unsigned int len, u64 val)
+{
+	unsigned int i, bit;
+
+	for (i = 0; i < len; i++) {
+		bit = bp + i;
+		if ((val >> i) & 1)
+			w[bit / 32] |= BIT(bit % 32);
+		else
+			w[bit / 32] &= ~BIT(bit % 32);
+	}
+}
+
+static void wclr(u32 *w) { unsigned int i; for (i = 0; i < MAX_ENTRY_WORDS; i++) w[i] = 0; }
+
+static void mput(struct sdk *s, u32 blk, u32 addr, u32 *w, unsigned int n)
+{
+	bcm_hr2_sdk_ops++;
+	if (bcm_cmic_schan_op(s->u, BCM_SCHAN_WRITE_MEM, blk, addr, w, n, NULL))
+		s->bad++;
+}
+
+static void mget(struct sdk *s, u32 blk, u32 addr, u32 *w, unsigned int n)
+{
+	if (bcm_cmic_mem_read(s->u, blk, addr, w, n, NULL))
+		s->bad++;
+}
+
+/* PORT_TAB image of _bcm_fb_port_cfg_init (firebolt/port.c:701-1060) for VLAN 1; ptype 1 = HiGig/stack. */
+static void port_tab_entry(u32 *w, u32 ptype)
+{
+	wclr(w);
+	FSET(w, PORT_TAB, PORT_VID, SDK_DEFAULT_VLAN);
+	FSET(w, PORT_TAB, MAC_BASED_VID_ENABLE, 1);
+	FSET(w, PORT_TAB, SUBNET_BASED_VID_ENABLE, 1);
+	FSET(w, PORT_TAB, PORT_TYPE, ptype);
+	FSET(w, PORT_TAB, TRUST_INCOMING_VID, 1);
+	FSET(w, PORT_TAB, PRI_MAPPING, SDK_PRI_MAPPING);
+	FSET(w, PORT_TAB, CFI_0_MAPPING, 0);
+	FSET(w, PORT_TAB, CFI_1_MAPPING, 1);
+	FSET(w, PORT_TAB, CML_FLAGS_NEW, SDK_CML_SWITCH);
+	FSET(w, PORT_TAB, CML_FLAGS_MOVE, SDK_CML_SWITCH);
+	FSET(w, PORT_TAB, VT_KEY_TYPE, SDK_VT_KEY_OVID);
+	FSET(w, PORT_TAB, VT_KEY_TYPE_USE_GLP, 1);
+	FSET(w, PORT_TAB, VT_KEY_TYPE_2, SDK_VT_KEY_IVID);
+	FSET(w, PORT_TAB, VT_KEY_TYPE_2_USE_GLP, 1);
+	FSET(w, PORT_TAB, TRUST_OUTER_DOT1P, 1);
+}
+
+/* A11: port_software_init priority maps, VLAN action profiles, per-port EGR_PORT/PORT_TAB (port.c:12400, :13185-13590). */
+int bcm_hr2_port_defaults(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	static const u8 color_enc[3] = { 0, 3, 1 };	/* green, yellow, red (_BCM_COLOR_ENCODING) */
+	struct sdk s = { u };
+	u32 pbm = pbmp_all(cfg), port, pri, c, i, w[MAX_ENTRY_WORDS];
+	const u32 ptf = HR2_EGR_PORT_PORT_TYPE_MASK | HR2_EGR_PORT_EN_EFILTER_MASK | HR2_EGR_PORT_VT_PORT_GROUP_ID_MASK;
+
+	wclr(w);					/* LPORT_TAB[0]: the table default entry, SDK function not located (stock value) */
+	FSET(w, LPORT_TAB, FILTER_ENABLE, 1);
+	FSET(w, LPORT_TAB, OAM_ENABLE, 1);
+	mput(&s, BLK_IPIPE, MEM_BASE(LPORT_TAB), w, MEM_WORDS(LPORT_TAB));
+	for (port = 0; port < NUM_PORT; port++) {	/* _bcm_fb2_priority_map_init (vlan.c:419): pri -> same pri, cfi 1 for red */
+		if (!(pbm & BIT(port)))
+			continue;
+		for (c = 0; c < 3; c++)
+			for (pri = 0; pri < 8; pri++) {
+				wclr(w);
+				FSET(w, EGR_PRI_CNG_MAP, PRI, pri);
+				FSET(w, EGR_PRI_CNG_MAP, CFI, c == 2);
+				if (w[0])		/* zero entries: the pipe reset (A3) already cleared them */
+					mput(&s, BLK_EPIPE, MEM_BASE(EGR_PRI_CNG_MAP) + (port << 6 | pri << 2 | color_enc[c]), w,
+					     MEM_WORDS(EGR_PRI_CNG_MAP));
+			}
+	}
+	wclr(w);					/* _bcm_trx_vlan_action_profile_init: default ingress profile, stock values */
+	FSET(w, ING_VLAN_TAG_ACTION_PROFILE, UT_OTAG_ACTION, SDK_ACT_ADD);
+	FSET(w, ING_VLAN_TAG_ACTION_PROFILE, SIT_OTAG_ACTION, SDK_ACT_ADD);
+	FSET(w, ING_VLAN_TAG_ACTION_PROFILE, DT_POTAG_ACTION, SDK_ACT_REPLACE);
+	FSET(w, ING_VLAN_TAG_ACTION_PROFILE, SOT_POTAG_ACTION, SDK_ACT_REPLACE);
+	mput(&s, BLK_IPIPE, MEM_BASE(ING_VLAN_TAG_ACTION_PROFILE), w, MEM_WORDS(ING_VLAN_TAG_ACTION_PROFILE));
+	wclr(w);
+	mput(&s, BLK_EPIPE, MEM_BASE(EGR_VLAN_TAG_ACTION_PROFILE), w, MEM_WORDS(EGR_VLAN_TAG_ACTION_PROFILE));
+	wclr(w);					/* ING_VLAN_RANGE[0]: min 1, max 0 (range off), stock value */
+	for (i = 0; i < 8; i++)
+		fset(w, HR2_MEM_ING_VLAN_RANGE_VLAN_MIN_0_BP + 24 * i, HR2_MEM_ING_VLAN_RANGE_VLAN_MIN_0_LEN, 1);
+	mput(&s, BLK_IPIPE, MEM_BASE(ING_VLAN_RANGE), w, MEM_WORDS(ING_VLAN_RANGE));
+	wclr(w);					/* HiGig default egress action: outer tag deleted (port.c:13378-13388) */
+	FSET(w, EGR_VLAN_TAG_ACTION_PROFILE, DT_OTAG_ACTION, SDK_ACT_DELETE);
+	FSET(w, EGR_VLAN_TAG_ACTION_PROFILE, SOT_OTAG_ACTION, SDK_ACT_DELETE);
+	mput(&s, BLK_EPIPE, MEM_BASE(EGR_VLAN_TAG_ACTION_PROFILE) + 1, w, MEM_WORDS(EGR_VLAN_TAG_ACTION_PROFILE));
+	for (port = 0; port < NUM_PORT; port++) {
+		if (!(cfg->hg_pbmp & BIT(port)))
+			continue;
+		wreg(&s, BLK_EPIPE, PORT_REG(EGR_VLAN_CONTROL_2, port), 0);
+		wreg(&s, BLK_EPIPE, PORT_REG(EGR_VLAN_CONTROL_3, port), FIELD_PREP(HR2_EGR_VLAN_CONTROL_3_TAG_ACTION_PROFILE_PTR_MASK, 1));
+	}
+	for (port = 0; port < NUM_PORT; port++) {	/* mbcm_port_cfg_init per PBMP_ALL port (firebolt/port.c:701) */
+		u32 hg = !!(cfg->hg_pbmp & BIT(port));
+
+		if (!(pbm & BIT(port)))
+			continue;
+		rmw(&s, BLK_EPIPE, PORT_REG(EGR_PORT, port), ptf, FIELD_PREP(HR2_EGR_PORT_PORT_TYPE_MASK, hg) |
+		    HR2_EGR_PORT_EN_EFILTER_MASK | FIELD_PREP(HR2_EGR_PORT_VT_PORT_GROUP_ID_MASK, port));
+		port_tab_entry(w, hg);
+		mput(&s, BLK_IPIPE, MEM_BASE(PORT_TAB) + port, w, MEM_WORDS(PORT_TAB));
+		if (port == 0) {			/* CPU: copy to IPORT_TABLE (same format) and IEGR_PORT, port type 1 */
+			FSET(w, PORT_TAB, PORT_TYPE, 1);
+			mput(&s, BLK_IPIPE, MEM_BASE(IPORT_TABLE) + port, w, MEM_WORDS(IPORT_TABLE));
+			rmw(&s, BLK_EPIPE, PORT_REG(IEGR_PORT, port), ptf, FIELD_PREP(HR2_IEGR_PORT_PORT_TYPE_MASK, 1) |
+			    HR2_IEGR_PORT_EN_EFILTER_MASK | FIELD_PREP(HR2_IEGR_PORT_VT_PORT_GROUP_ID_MASK, port));
+		}
+	}
+	return s.bad;
+}
+
+/* B2: per port outer then inner TPID (_bcm_fb2_port_tpid_set firebolt/port.c:3763, inner TPID set), protocol indices, TPID pass. */
+int bcm_hr2_port_tpid(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+	u32 pbm = pbmp_all(cfg), port, idx = 0, mod, p, w[MAX_ENTRY_WORDS], sct;
+
+	for (port = 0; port < NUM_PORT; port++) {
+		if (!(pbm & BIT(port)))
+			continue;
+		if (port) {		/* CPU: these two steps sit in the replayed B1 tail */
+			RMW_F(&s, BLK_EPIPE, EGR_VLAN_CONTROL_1, PORT_REG(EGR_VLAN_CONTROL_1, port), OUTER_TPID_INDEX, 0);
+			mget(&s, BLK_IPIPE, MEM_BASE(PORT_TAB) + port, w, MEM_WORDS(PORT_TAB));
+			FSET(w, PORT_TAB, OUTER_TPID_ENABLE, SDK_TPID_ENABLE);
+			mput(&s, BLK_IPIPE, MEM_BASE(PORT_TAB) + port, w, MEM_WORDS(PORT_TAB));
+		}
+		sct = FIELD_PREP(GENMASK(HR2_MEM_SYSTEM_CONFIG_TABLE_OUTER_TPID_ENABLE_BP + HR2_MEM_SYSTEM_CONFIG_TABLE_OUTER_TPID_ENABLE_LEN - 1,
+					 HR2_MEM_SYSTEM_CONFIG_TABLE_OUTER_TPID_ENABLE_BP), SDK_TPID_ENABLE);
+		mput(&s, BLK_IPIPE, MEM_BASE(SYSTEM_CONFIG_TABLE) + port, &sct, MEM_WORDS(SYSTEM_CONFIG_TABLE));
+		mget(&s, BLK_IPIPE, MEM_BASE(PORT_TAB) + port, w, MEM_WORDS(PORT_TAB));
+		FSET(w, PORT_TAB, INNER_TPID_ENABLE, 1);
+		mput(&s, BLK_IPIPE, MEM_BASE(PORT_TAB) + port, w, MEM_WORDS(PORT_TAB));
+		sct |= BIT(HR2_MEM_SYSTEM_CONFIG_TABLE_INNER_TPID_ENABLE_BP);
+		mput(&s, BLK_IPIPE, MEM_BASE(SYSTEM_CONFIG_TABLE) + port, &sct, MEM_WORDS(SYSTEM_CONFIG_TABLE));
+		RMW_F(&s, BLK_EPIPE, EGR_VLAN_CONTROL_1, PORT_REG(EGR_VLAN_CONTROL_1, port), INNER_TPID_ENABLE, 1);
+		RMW_F(&s, BLK_IPIPE, VLAN_CTRL, HR2_VLAN_CTRL_OFFS, INNER_TPID, SDK_INNER_TPID);
+	}
+	for (port = 0; port < NUM_PORT; port++) {	/* vlan_prot_ptr allocation order (CPU 0) and protocol packet index = port; CPU untouched */
+		if (!(pbm & BIT(port)))
+			continue;
+		idx++;
+		if (!port)
+			continue;
+		mget(&s, BLK_IPIPE, MEM_BASE(PORT_TAB) + port, w, MEM_WORDS(PORT_TAB));
+		FSET(w, PORT_TAB, VLAN_PROTOCOL_DATA_INDEX, idx - 1);
+		mput(&s, BLK_IPIPE, MEM_BASE(PORT_TAB) + port, w, MEM_WORDS(PORT_TAB));
+		FSET(w, PORT_TAB, PROTOCOL_PKT_INDEX, port);
+		mput(&s, BLK_IPIPE, MEM_BASE(PORT_TAB) + port, w, MEM_WORDS(PORT_TAB));
+	}
+	/* _bcm_tr2_system_tpid_init (port.c:12633): every (module, port) gets the default outer TPID; entries are 64 modules x 64 ports,
+	 * the inner bit stays on the entries of the module-0 ports set above (the SDK reads them back, the value is known here). */
+	for (mod = 0; mod < (HR2_MEM_SYSTEM_CONFIG_TABLE_INDEX_MAX + 1) / 64; mod++)
+		for (p = 0; p < 64; p++) {
+			sct = SDK_TPID_ENABLE | (!mod && p < NUM_PORT && (pbm & BIT(p)) ? BIT(HR2_MEM_SYSTEM_CONFIG_TABLE_INNER_TPID_ENABLE_BP) : 0);
+			mput(&s, BLK_IPIPE, MEM_BASE(SYSTEM_CONFIG_TABLE) + mod * 64 + p, &sct, MEM_WORDS(SYSTEM_CONFIG_TABLE));
+		}
+	return s.bad;
+}
+
+/* B3: default VLAN, default STG, MAC limit, age timer (bcm_esw_stg_init, bcm_esw_vlan_init, init.c:919-935). Trunk tables stay zero. */
+int bcm_hr2_vlan_stg(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+	u32 pbm = pbmp_all(cfg), port, stg, w[MAX_ENTRY_WORDS];
+
+	wclr(w);
+	mput(&s, BLK_IPIPE, MEM_BASE(ING_1588_INGRESS_CTRL), w, MEM_WORDS(ING_1588_INGRESS_CTRL));	/* stock value, source not located */
+	wreg(&s, BLK_IPIPE, HR2_L2_AGE_TIMER_OFFS, 0);		/* aging off until the application sets it */
+	wreg(&s, BLK_IPIPE, HR2_SYS_MAC_LIMIT_CONTROL_OFFS, FIELD_PREP(HR2_SYS_MAC_LIMIT_CONTROL_SYS_LIMIT_MASK, SDK_SYS_MAC_LIMIT));
+	for (stg = 0; stg <= SDK_STG_DEFAULT; stg++) {		/* STG 0 and 1: HiGig ports forwarding, the rest disabled (stock) */
+		wclr(w);
+		for (port = 0; port < NUM_PORT; port++)
+			if (cfg->hg_pbmp & BIT(port))
+				fset(w, HR2_MEM_STG_TAB_SP_TREE_PORT0_BP + 2 * port, HR2_MEM_STG_TAB_SP_TREE_PORT0_LEN, SDK_STP_FORWARD);
+		mput(&s, BLK_IPIPE, MEM_BASE(STG_TAB) + stg, w, MEM_WORDS(STG_TAB));
+		mput(&s, BLK_EPIPE, MEM_BASE(EGR_VLAN_STG) + stg, w, MEM_WORDS(EGR_VLAN_STG));
+	}
+	wclr(w);						/* egress VLAN 1: untagged on every non-CPU port, member = HiGig ports */
+	FSET(w, EGR_VLAN, UT_BITMAP, pbm & ~1U);
+	FSET(w, EGR_VLAN, PORT_BITMAP, cfg->hg_pbmp);
+	FSET(w, EGR_VLAN, STG, SDK_STG_DEFAULT);
+	FSET(w, EGR_VLAN, VALID, 1);
+	mput(&s, BLK_EPIPE, MEM_BASE(EGR_VLAN) + SDK_DEFAULT_VLAN, w, MEM_WORDS(EGR_VLAN));
+	wclr(w);						/* VLAN_PROFILE_TAB[0]: L2/L3/IPMC on, unknown mcast flood PFM 1 (stock) */
+	FSET(w, VLAN_PROFILE_TAB, IPMCV4_ENABLE, 1);
+	FSET(w, VLAN_PROFILE_TAB, IPMCV4_L2_ENABLE, 1);
+	FSET(w, VLAN_PROFILE_TAB, IPMCV6_ENABLE, 1);
+	FSET(w, VLAN_PROFILE_TAB, IPMCV6_L2_ENABLE, 1);
+	FSET(w, VLAN_PROFILE_TAB, IPV4L3_ENABLE, 1);
+	FSET(w, VLAN_PROFILE_TAB, IPV6L3_ENABLE, 1);
+	FSET(w, VLAN_PROFILE_TAB, L2_PFM, 1);
+	FSET(w, VLAN_PROFILE_TAB, L3_IPV4_PFM, 1);
+	FSET(w, VLAN_PROFILE_TAB, L3_IPV6_PFM, 1);
+	mput(&s, BLK_IPIPE, MEM_BASE(VLAN_PROFILE_TAB), w, MEM_WORDS(VLAN_PROFILE_TAB));
+	wclr(w);
+	mput(&s, BLK_IPIPE, MEM_BASE(VLAN_PROFILE_2), w, MEM_WORDS(VLAN_PROFILE_2));
+	wclr(w);						/* ingress VLAN 1 */
+	FSET(w, VLAN_TAB, PORT_BITMAP, cfg->hg_pbmp);
+	FSET(w, VLAN_TAB, VALID, 1);
+	FSET(w, VLAN_TAB, STG, SDK_STG_DEFAULT);
+	FSET(w, VLAN_TAB, L3_IIF, SDK_DEFAULT_VLAN);
+	mput(&s, BLK_IPIPE, MEM_BASE(VLAN_TAB) + SDK_DEFAULT_VLAN, w, MEM_WORDS(VLAN_TAB));
+	return s.bad;
+}
+
+/* B5: CPU COS map defaults, debug counter selects, counter clear, port table rewrite. */
+static const struct { u8 key, mask, cos; } cpu_cos_map[] = {	/* CPU_COS_MAP[119..127], stock values (cosq init, source not located) */
+	{ 0, 0, 0 }, { 1, 1, 1 }, { 2, 2, 2 }, { 3, 3, 3 }, { 4, 4, 4 }, { 5, 5, 5 }, { 6, 6, 6 }, { 7, 7, 7 }, { 8, 15, 7 },
+};
+static const u32 rdbgc_select[] = { 0x0400a911, 0x1000, 0x4000 };		/* stock values, source not located */
+static const u32 tdbgc_select[] = { 0x50, 0xa0, 0x40, 0x16c00, 0x11, 0x88 };
+
+static void clear_counters(struct sdk *s, const struct bcm_hr2_cfg *cfg, u32 port)
+{
+	const struct bcm_hr2_gport *ge = NULL;
+	u32 k;
+	unsigned int i;
+
+	for (i = 0; i < cfg->nge; i++)
+		if (cfg->ge[i].logical == port)
+			ge = &cfg->ge[i];
+	for (k = 0; k < BCM_HR2_CTR_IPIPE_N; k++)	/* HiGig/xe/CPU ports have six more IPIPE counters */
+		if (!ge || k < BCM_HR2_CTR_XE_FIRST || k >= BCM_HR2_CTR_XE_FIRST + BCM_HR2_CTR_XE_N)
+			wreg(s, BLK_IPIPE, HR2_RDISC_OFFS + (k << 8) + port, 0);
+	for (k = 0; k < BCM_HR2_CTR_EPIPE_N; k++)
+		wreg(s, BLK_EPIPE, HR2_TDBGC0_OFFS + (k << 8) + port, 0);
+	if (ge && blk_on(cfg, ge->blk))			/* GE MAC counters, lane address */
+		for (k = 0; k < BCM_HR2_CTR_GPORT_N; k++)
+			wreg(s, ge->blk, HR2_GRFCS_OFFS + (k << 8) + ge->lane, 0);
+	for (k = 0; k < HR2_EGRDROPPKTCOUNT_COS_NUMELS; k++)
+		wreg(s, BLK_MMU, HR2_EGRDROPPKTCOUNT_COS_OFFS + (k << 8) + port, 0);
+	wreg(s, BLK_MMU, HR2_CNGDROPCOUNT1_OFFS + port, 0);
+	wreg(s, BLK_MMU, HR2_CNGDROPCOUNT0_OFFS + port, 0);
+}
+
+int bcm_hr2_stat_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+	u32 pbm = pbmp_all(cfg), port, w[MAX_ENTRY_WORDS];
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(cpu_cos_map); i++) {
+		wclr(w);
+		FSET(w, CPU_COS_MAP, VALID, 1);
+		FSET(w, CPU_COS_MAP, INT_PRI_KEY, cpu_cos_map[i].key);
+		FSET(w, CPU_COS_MAP, INT_PRI_MASK, cpu_cos_map[i].mask);
+		FSET(w, CPU_COS_MAP, MIRR_PKT_MASK, 1);
+		FSET(w, CPU_COS_MAP, SW_PKT_TYPE_MASK, 3);
+		FSET(w, CPU_COS_MAP, REASONS_MASK_LOW, 0xffffffff);
+		FSET(w, CPU_COS_MAP, REASONS_MASK_HIGH, 0xfffff);
+		fset(w, HR2_MEM_CPU_COS_MAP_REASONS_MASK_HIGH_BP + HR2_MEM_CPU_COS_MAP_REASONS_MASK_HIGH_LEN,
+		     HR2_MEM_CPU_COS_MAP_MASK_BP + HR2_MEM_CPU_COS_MAP_MASK_LEN - HR2_MEM_CPU_COS_MAP_REASONS_MASK_HIGH_BP -
+		     HR2_MEM_CPU_COS_MAP_REASONS_MASK_HIGH_LEN, ~0ULL);	/* MASK bits above the named sub-fields: all ones */
+		FSET(w, CPU_COS_MAP, COS, cpu_cos_map[i].cos);
+		mput(&s, BLK_IPIPE, MEM_BASE(CPU_COS_MAP) + HR2_MEM_CPU_COS_MAP_INDEX_MAX - ARRAY_SIZE(cpu_cos_map) + 1 + i, w,
+		     MEM_WORDS(CPU_COS_MAP));
+	}
+	for (i = 0; i < ARRAY_SIZE(rdbgc_select); i++)
+		wreg(&s, BLK_IPIPE, HR2_RDBGC0_SELECT_OFFS + i * (HR2_RDBGC1_SELECT_OFFS - HR2_RDBGC0_SELECT_OFFS), rdbgc_select[i]);
+	for (i = 0; i < ARRAY_SIZE(tdbgc_select); i++)
+		wreg(&s, BLK_EPIPE, HR2_TDBGC0_SELECT_OFFS + i * (HR2_TDBGC1_SELECT_OFFS - HR2_TDBGC0_SELECT_OFFS), tdbgc_select[i]);
+	for (i = 0; i < cfg->nge; i++)			/* GE ports: counted frame size limit (block register, written per port) */
+		if (blk_on(cfg, cfg->ge[i].blk))
+			wreg(&s, cfg->ge[i].blk, HR2_GPORT_CNTMAXSIZE_OFFS, SDK_CNT_MAX_SIZE);
+	for (port = 0; port < NUM_PORT; port++)
+		if (pbm & BIT(port))
+			clear_counters(&s, cfg, port);
+	/* Rewrite of every PORT_TAB entry (ports 1.. then the CPU), IPORT_TABLE[0] and STG 1 unchanged; SDK function not located. */
+	for (i = 1; i <= NUM_PORT; i++) {
+		port = i % NUM_PORT;
+		if (!(pbm & BIT(port)))
+			continue;
+		mget(&s, BLK_IPIPE, MEM_BASE(PORT_TAB) + port, w, MEM_WORDS(PORT_TAB));
+		mput(&s, BLK_IPIPE, MEM_BASE(PORT_TAB) + port, w, MEM_WORDS(PORT_TAB));
+	}
+	mget(&s, BLK_IPIPE, MEM_BASE(IPORT_TABLE), w, MEM_WORDS(IPORT_TABLE));
+	mput(&s, BLK_IPIPE, MEM_BASE(IPORT_TABLE), w, MEM_WORDS(IPORT_TABLE));
+	mget(&s, BLK_IPIPE, MEM_BASE(STG_TAB) + SDK_STG_DEFAULT, w, MEM_WORDS(STG_TAB));
+	mput(&s, BLK_IPIPE, MEM_BASE(STG_TAB) + SDK_STG_DEFAULT, w, MEM_WORDS(STG_TAB));
+	mget(&s, BLK_EPIPE, MEM_BASE(EGR_VLAN_STG) + SDK_STG_DEFAULT, w, MEM_WORDS(EGR_VLAN_STG));
+	mput(&s, BLK_EPIPE, MEM_BASE(EGR_VLAN_STG) + SDK_STG_DEFAULT, w, MEM_WORDS(EGR_VLAN_STG));
 	return s.bad;
 }

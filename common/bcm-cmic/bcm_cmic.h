@@ -211,6 +211,14 @@ int bcm_hr2_port_enable(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 int bcm_hr2_tdm_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 /* A10: MMU thresholds, aging, CAM TM, port enable (soc_hurricane2_mmu_init after the TDM/MISCCONFIG part). */
 int bcm_hr2_mmu_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+/* A11: priority maps, VLAN action profiles, EGR_PORT/PORT_TAB per port (bcm_esw_port_init). */
+int bcm_hr2_port_defaults(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+/* B2: per-port outer/inner TPID, VLAN protocol indices, SYSTEM_CONFIG_TABLE (bcm_port_tpid_set, _bcm_tr2_system_tpid_init). */
+int bcm_hr2_port_tpid(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+/* B3: default VLAN and STG, MAC limit, age timer (bcm_esw_stg_init, bcm_esw_vlan_init). */
+int bcm_hr2_vlan_stg(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+/* B5: CPU COS map, debug counter selects, per-port counter clear, port table rewrite (bcm_stat_init). */
+int bcm_hr2_stat_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 /* Unit 1 (generated from the stock unit-1 trace): cold init = CMIC ring map/timeout/MIIM rate + the filtered write list. */
 int bcm_hr2_u1_cold_init(struct bcm_cmic_unit *u, unsigned int mask, int *ops, int *errs);
 /* Unit 1 TSC0 xe49/xe50 10G SFI bring-up after a chip reset (bcm_cmic_hr2_tsc.c): fw = microcode image (us48-tsc.bin). */

@@ -131,11 +131,23 @@ static void load_preload(const char *path)
 		unsigned int blk, addr, m, w[MAXW];
 		int n;
 
-		if ((n = sscanf(ln, "rst %u %x %x %x", &blk, &addr, &w[0], &w[1])) >= 3) {
-			struct slot *s = find(rstdef, blk, addr, 1);
+		if (!strncmp(ln, "rst ", 4)) {	/* "rst <blk> <addr> <w0> [w1 .. w7]": state below written values (reset default, phase pre-state) */
+			char *p = ln + 4, *e;
+			struct slot *s;
 
-			s->n = n - 2;
-			memcpy(s->w, w, s->n * 4);
+			blk = strtoul(p, &e, 10);
+			addr = strtoul(e, &e, 16);
+			for (n = 0; n < 8 && *e && *e != '\n'; n++) {
+				p = e;
+				w[n] = strtoul(p, &e, 16);
+				if (e == p)
+					break;
+			}
+			if (!n)
+				continue;
+			s = find(rstdef, blk, addr, 1);
+			s->n = n;
+			memcpy(s->w, w, n * 4);
 		} else if (sscanf(ln, "ready %u %x %x", &blk, &addr, &m) == 3 && nready < 64) {
 			ready[nready].blk = blk;
 			ready[nready].addr = addr;

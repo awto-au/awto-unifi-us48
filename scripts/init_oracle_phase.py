@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """init_oracle_phase: SDK hooks alone vs the stock ops of their phases, op by op (#233).
 
-Usage: python3 scripts/init_oracle_phase.py [--full] [A5,A7,A8,A9,A10]
+Usage: python3 scripts/init_oracle_phase.py [--full] [A5,A7,A8,A9,A10,A11,B2,B3,B5]
 - Per phase: builds the hook alone (tools/init_oracle_hooks_entry.c, mock with regdb reset values + PRELOAD below), compares
   the op sequence (kind, block, address, data) and the final value per key with the stock ops of that phase.
 - Default = production config: only what the replay kept (filter of gen_bcm_hr2_init.py: no GPORT1/2, XLPORT, SER, EPC_LINK, late/zero tables).
   --full = every GPORT/XLPORT block and EPC_LINK on, against all stock ops of the phase (A5: blk 5/6 stay out, XLPORT_MIB_RESET is not in C).
+  A11/B2/B3/B5 start from the stock register/memory state before the phase (rst lines) and are only comparable replay-equivalent (the zero-table writes are not in C).
 - Exit 0 only with no mismatch and no ours-only keys. Log: tmp/logs/init_oracle.log
 """
 import pathlib
@@ -16,19 +17,31 @@ import init_oracle as io  # noqa: E402
 from _cli import help_guard  # noqa: E402
 
 # Register state left by the previous phase (hooks run alone here); other reads: regdb reset values + scripts/init_oracle_preload.txt.
+# A11, B2, B3, B5: pre-state = the stock state (last write of every key) before the phase's first op, as "rst" lines (below written values).
+SEEDED = ("A11", "B2", "B3", "B5")
 PRELOAD = {
     "A5": "",
     "A7": "",
     "A8": "",
     "A9": "12 02025a00 1d61\n",           # MISCCONFIG after A7 (METERING_CLK_EN)
     "A10": "12 02025a00 1d6d\n",          # MISCCONFIG after A9 (SKIDMARKER = 3)
+    "A11": "", "B2": "", "B3": "", "B5": "",
 }
+
+
+def seed_lines(ops, ph, p):
+    """rst lines for every key written by stock before phase p starts (hooks run alone, so the chip state comes from the trace)."""
+    first = next(i for i, x in enumerate(ph) if x == p)
+    st = {}
+    for o in ops[:first]:
+        st[o.key] = o.words
+    return "".join(f"rst {k[1]} {k[2]:x} " + " ".join(f"{x:x}" for x in w) + "\n" for k, w in st.items())
 
 
 def main() -> int:
     args = [a for a in sys.argv[1:] if a != "--full"]
     full = "--full" in sys.argv
-    phases = (args[0] if args else "A5,A7,A8,A9,A10").split(",")
+    phases = (args[0] if args else "A5,A7,A8,A9,A10,A11,B2,B3,B5").split(",")
     io.BUILD.mkdir(parents=True, exist_ok=True)
     ops = io.load_stock()
     ph, _ids = io.assign_phases(ops, io.Namer())
@@ -36,7 +49,7 @@ def main() -> int:
     bad = 0
     for p in phases:
         pre = io.BUILD / f"hooks_preload_{p}.txt"
-        pre.write_text(PRELOAD[p])
+        pre.write_text(PRELOAD[p] + (seed_lines(ops, ph, p) if p in SEEDED else ""))
         seq, st, _info = io.build_ours(["tools/init_oracle_hooks_entry.c", "common/bcm-cmic/bcm_hr2_sdk_init.c"], f"hook_{p}", io.DEFAULT_MASK,
                                        str(pre), ["ORACLE_FULL"] if full else [])
         want = [(i, o) for i, o in enumerate(ops) if ph[i] == p and not (p == "A5" and o.blk in (5, 6)) and (full or not drop[i])]

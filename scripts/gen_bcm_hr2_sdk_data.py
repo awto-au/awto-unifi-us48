@@ -33,9 +33,22 @@ REGS = ["HOLCOSPKTSETLIMIT", "HOLCOSPKTRESETLIMIT", "HOLCOSMINXQCNT", "LWMCOSCEL
         "ING_CONFIG_64", "EGR_CONFIG_1", "EGR_VLAN_CONTROL_1", "MC_CONTROL_1", "MC_CONTROL_2", "MC_CONTROL_3", "MC_CONTROL_4",
         "EGR_MC_CONTROL_1", "EGR_MC_CONTROL_2", "SW2_FP_DST_ACTION_CONTROL", "EGR_PORT", "IEGR_PORT",
         "XLPORT_LED_CHAIN_CONFIG", "TOP_CLOCKING_ENFORCE_PSG", "XLPORT_POWER_SAVE", "XLPORT_XGXS0_CTRL_REG",
-        "IARB_TDM_CONTROL", "IP_TO_CMICM_CREDIT_TRANSFER", "CFAPCONFIG"] + [f"GE{n}_EEE_CONFIG" for n in range(8)]
-MEMS = ["ING_PHYSICAL_TO_LOGICAL_PORT_NUMBER_MAPPING_TABLE", "PORT_TAB"]
-MEM_FIELDS = ["IARB_TDM_TABLE", "MMU_ARB_TDM_TABLE", "EGR_ENABLE", "MMU_CFAP"]   # all macros incl. field BP/LEN
+        "IARB_TDM_CONTROL", "IP_TO_CMICM_CREDIT_TRANSFER", "CFAPCONFIG",
+        # A11 / B2 / B3 / B5
+        "EGR_VLAN_CONTROL_2", "EGR_VLAN_CONTROL_3", "VLAN_CTRL", "L2_AGE_TIMER", "SYS_MAC_LIMIT_CONTROL", "GPORT_CNTMAXSIZE",
+        "RDISC", "TDBGC0", "GRFCS", "EGRDROPPKTCOUNT_COS", "CNGDROPCOUNT0", "CNGDROPCOUNT1"] + \
+       [f"RDBGC{n}_SELECT" for n in range(3)] + [f"TDBGC{n}_SELECT" for n in range(6)] + [f"GE{n}_EEE_CONFIG" for n in range(8)]
+MEMS = ["ING_PHYSICAL_TO_LOGICAL_PORT_NUMBER_MAPPING_TABLE"]
+MEM_FIELDS = ["PORT_TAB", "IPORT_TABLE", "ING_1588_INGRESS_CTRL", "IARB_TDM_TABLE", "MMU_ARB_TDM_TABLE", "EGR_ENABLE", "MMU_CFAP",   # all macros incl. field BP/LEN and BYTES
+              "LPORT_TAB", "EGR_PRI_CNG_MAP", "ING_VLAN_TAG_ACTION_PROFILE", "EGR_VLAN_TAG_ACTION_PROFILE", "ING_VLAN_RANGE",
+              "SYSTEM_CONFIG_TABLE", "STG_TAB", "EGR_VLAN_STG", "EGR_VLAN", "VLAN_PROFILE_TAB", "VLAN_PROFILE_2", "VLAN_TAB",
+              "CPU_COS_MAP"]
+# Per-port counter blocks cleared in B5: registers at base + 0x100 * index (+ port or lane); checked against regdb in build().
+CTR_IPIPE = ("RDISC RUC RPORTD RDBGC0 RDBGC1 RDBGC2 RDBGC3 RDBGC4 RDBGC5 RDBGC6 RDBGC7 RDBGC8 RIPD4 RIPC4 RIPHE4 IMRP4 RIPD6 RIPC6 "
+             "RIPHE6 IMRP6 IUNHGI ICTRL IBCAST ILTOMC IIPMC IUNKOPC HOL_DROP").split()
+CTR_XE_FIRST, CTR_XE_N = 20, 6    # IUNHGI..IUNKOPC: only on non-GE ports (CPU, HiGig/xe)
+CTR_EPIPE = [f"TDBGC{n}" for n in range(12)] + ["TPCE"]
+CTR_GPORT_LAST = "GTX_EEE_LPI_DURATION_COUNTER"   # GRFCS .. this, 64 registers
 GPORT_BLK0 = 2    # S-channel block of GPORT0 (regdb/hr2_blocks.tsv); QSGMII<n> = GPORT<n>
 XLPORT_BLK0 = 5
 XL_PHYS0 = 26     # first TSC physical port (SDK hurricane2.c port map); 4 physical ports per XLPORT block
@@ -67,14 +80,35 @@ def build() -> str:
                 n += 1
         if n != 2:
             sys.exit(f"{m}: memory macros missing in regdb/hr2-regs.h")
+    defs = {}
+    for ln in hdr:
+        m = re.match(r"#define (\w+) ", ln)
+        if m:
+            defs[m.group(1)] = ln
+    mflds = {}
+    for ln in (ROOT / "regdb/hr2_mems.tsv").read_text().splitlines()[1:]:
+        f = ln.split("\t")
+        mflds[f[1]] = [x.split(":")[0] for x in f[16].split(",") if x]
     for m in MEM_FIELDS:
-        n = 0
-        for ln in hdr:
-            if re.match(rf"#define HR2_MEM_{m}_(BASE|INDEX_MAX|\w+_BP|\w+_LEN) ", ln):
-                o.append(ln)
-                n += 1
-        if n < 2:
+        want = [f"HR2_MEM_{m}_{k}" for k in ("BASE", "INDEX_MAX", "BYTES")]
+        want += [f"HR2_MEM_{m}_{f}_{k}" for f in sorted(mflds[m]) for k in ("BP", "LEN")]
+        got = [defs[w] for w in want if w in defs]
+        if len(got) < 2:
             sys.exit(f"{m}: memory macros missing in regdb/hr2-regs.h")
+        o += got
+    off = {}
+    for ln in (ROOT / "regdb/hr2_regs.tsv").read_text().splitlines()[1:]:
+        f = ln.split("\t")
+        off.setdefault(f[1], int(f[7], 16))
+    for names, nm_base in ((CTR_IPIPE, "RDISC"), (CTR_EPIPE, "TDBGC0")):
+        for i, n in enumerate(names):
+            if off[n] != off[nm_base] + 0x100 * i:
+                sys.exit(f"counter {n}: not at {nm_base} + 0x100 * {i}")
+    if off[CTR_GPORT_LAST] != off["GRFCS"] + 0x100 * 63:
+        sys.exit(f"{CTR_GPORT_LAST}: GPORT counters are not 64 consecutive registers")
+    o += ["", "/* B5 counter blocks: register = HR2_<base>_OFFS + 0x100 * index (+ port; GPORT: + lane) */",
+          "#define BCM_HR2_CTR_IPIPE_N\t%d" % len(CTR_IPIPE), "#define BCM_HR2_CTR_XE_FIRST\t%d" % CTR_XE_FIRST,
+          "#define BCM_HR2_CTR_XE_N\t%d" % CTR_XE_N, "#define BCM_HR2_CTR_EPIPE_N\t%d" % len(CTR_EPIPE), "#define BCM_HR2_CTR_GPORT_N\t64"]
     # per-port phys -> logical; entries not in ports.toml stay -1
     p2l = [-1] * NPHYS
     p2l[0] = 0
