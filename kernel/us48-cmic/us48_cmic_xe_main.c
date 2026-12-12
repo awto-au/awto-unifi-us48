@@ -48,11 +48,6 @@ static int us48_xe_probe(struct auxiliary_device *adev, const struct auxiliary_d
 		struct us48_cmic *u0 = us48_unit0();
 		int sr = !u0 ? -ENODEV : !fw ? -ENOENT : 0;
 
-		/* xe-only reload: unit 0 HiGig TX stays dead after unit 1's reset (#201); reload us48_cmic for the stack */
-		if (!sr && u0->hg_was_up) {
-			sr = -EALREADY;
-			dev_err(&adev->dev, "stack: unit 0 HiGig not cold-inited since the last stack (#201): reload us48_cmic\n");
-		}
 		sr = sr ?: us48_higig_up(u0, fw) ?: us48_higig_up(u, fw) ?: us48_sw_stack_up(u0, u);
 		if (sr)
 			dev_err(&adev->dev, "stack: not up (%d): cross-unit bridges via the CPU\n", sr);
@@ -228,7 +223,8 @@ static int cmicrd_set(const char *val, const struct kernel_param *kp)
 static const struct kernel_param_ops cmicrd_ops = { .set = cmicrd_set };
 module_param_cb(cmicrd, &cmicrd_ops, NULL, 0200);
 
-/* echo 1 > .../higig = HiGig link bring-up again on both units (no table writes; probe does it with stack=1); 2 = status log. */
+/* echo 1 > .../higig = HiGig link bring-up again on both units (no table writes; probe does it with stack=1); 2 = status log;
+ * 3 / 4 = bring-up again on unit 0 / unit 1 only (#201). */
 static int higig_set(const char *val, const struct kernel_param *kp)
 {
 	struct us48_cmic *u[2];
@@ -236,7 +232,7 @@ static int higig_set(const char *val, const struct kernel_param *kp)
 	unsigned int op;
 	int i, ret = kstrtouint(val, 0, &op);
 
-	if (ret || (op != 1 && op != 2))
+	if (ret || !op || op > 4)
 		return ret ?: -EINVAL;
 	mutex_lock(&dump_lock);
 	u[0] = us48_unit0();
@@ -245,12 +241,12 @@ static int higig_set(const char *val, const struct kernel_param *kp)
 		mutex_unlock(&dump_lock);
 		return -ENODEV;
 	}
-	if (op == 1 && request_firmware(&fw, "us48-tsc.bin", u[1]->dev)) {
+	if (op != 2 && request_firmware(&fw, "us48-tsc.bin", u[1]->dev)) {
 		mutex_unlock(&dump_lock);
 		return -ENOENT;
 	}
 	for (i = 0; i < 2; i++) {
-		if (op == 1)
+		if (op == 1 || op == 3 + i)
 			ret = ret ?: us48_higig_up(u[i], fw);
 		us48_higig_status(u[i]);
 	}

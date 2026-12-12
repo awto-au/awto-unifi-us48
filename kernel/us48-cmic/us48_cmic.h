@@ -242,7 +242,6 @@ struct us48_cmic {
 	u32 rx_holes;			/* RX slots skipped after an overrun hole (#209) */
 	unsigned long rx_hole_scan;	/* jiffies of the last hole scan */
 	u32 rx_foreign;			/* RX copies from HiGig 28/29 (the other unit's floods), dropped: no netdev */
-	bool hg_was_up;			/* us48_higig_up done once since cold init: unit 0 TX dies on a second one (#201) */
 	u32 vflush;			/* lports with a removed bridge VID: dynamic L2X entries to flush; rtnl */
 	struct work_struct vflush_work;
 	dma_addr_t zc_xdma;		/* zc: rx_buf in the other unit's DMA space (cross-unit TX from RX slots) */

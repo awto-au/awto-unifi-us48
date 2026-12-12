@@ -495,10 +495,14 @@ static int ep_credit(struct us48_cmic *u, u8 l, u32 v)
 	return us48_sbus(u, 0x09, BLK_EPIPE, EGR_PORT_CREDIT_RESET(HG_PHYS(l)), &v, 1);
 }
 
-/* Stock trace order (unit 0 ords 11919-11922; SDK xlmac.c "Reset EP credit before de-assert SOFT_RESET"). */
+/*
+ * Stock trace order (unit 0 ords 11919-11922; SDK xlmac.c "Reset EP credit before de-assert SOFT_RESET").
+ * MAC into SOFT_RESET (TX/RX off) first: a credit reset under a live MAC loses EP credits, TX stalls for good (#201).
+ */
 static int hg_mac(struct us48_cmic *u, u8 l)
 {
-	return hg_wr(u, XLPORT_ENABLE_REG, 5 & ~BIT(l), 0, 1) ?: ep_credit(u, l, 1) ?:
+	return hg_wr(u, XLMAC_CTRL(l), 0x1840, 0, 2) ?:
+	       hg_wr(u, XLPORT_ENABLE_REG, 5 & ~BIT(l), 0, 1) ?: ep_credit(u, l, 1) ?:
 	       hg_wr(u, XLPORT_TXFIFO_CTRL(l), 7, 0, 1) ?: ep_credit(u, l, 0) ?: hg_wr(u, XLPORT_TXFIFO_CTRL(l), 4, 0, 1) ?:
 	       hg_wr(u, XLPORT_ENABLE_REG, 5, 0, 1) ?:
 	       hg_wr(u, XLMAC_CTRL(l), 0x1800, 0, 2) ?: hg_wr(u, XLMAC_RX_CTRL(l), 0x400, 0, 2) ?:
@@ -760,7 +764,6 @@ int us48_higig_up(struct us48_cmic *u, const struct firmware *fw)
 	}
 	u->tsc_phy = 0;
 	mutex_unlock(&u->mdio);
-	u->hg_was_up |= !ret;
 	dev_info(u->dev, "higig: bring-up %s (%d)\n", ret ? "FAILED" : "done", ret);
 	return ret;
 }
