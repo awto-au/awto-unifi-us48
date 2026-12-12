@@ -1,0 +1,2 @@
+# init_oracle allowlist: deliberate differences vs the stock trace. One per line: <glob on register name or blkN:0xADDR8> <reason>
+# Empty: the current replay differs from stock only where gen_bcm_hr2_init.py filters (--explain-filter explains those).
