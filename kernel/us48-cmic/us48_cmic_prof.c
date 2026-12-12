@@ -9,9 +9,9 @@
 #include "us48_cmic.h"
 #include "bcm_cmic.h"
 
-static unsigned int u1_profile = 1;
+static unsigned int u1_profile = 3;
 module_param(u1_profile, uint, 0444);
-MODULE_PARM_DESC(u1_profile, "unit 1 stock profile: bit 0 MMU limits + egress MTU/shaping, bit 1 HiGig E2E flow control (default 1)");
+MODULE_PARM_DESC(u1_profile, "unit 1 stock profile: bit 0 MMU limits + egress MTU/shaping, bit 1 HiGig E2E flow control (default 3)");
 
 static const struct {
 	u8 group, blk, words;
