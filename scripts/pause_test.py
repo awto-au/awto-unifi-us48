@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 LOG = ROOT / "tmp/logs/pause_test.log"
 _DB = hwdb.lite()
 _, IN, SRC = _DB.loop_pairs()[0]   # unit 0 loop cable: GPHY end, octal end (fronts)
-OUT = 3
+OUT = int(_DB.xloop()[0].a[2:])  # unit 0 end of the cross-unit cable: forced to 100M, its partner ge25 follows
 MMU, IBP_CELL, IBP_PKT = 12, 0x200, 0x0
 PORTS = range(2, 29) if os.environ.get("PAUSE_ALL") else [_DB.port(IN)["logical"]]  # logical port of the GPHY end; PAUSE_ALL = every front lport
 FRAME = 1000
