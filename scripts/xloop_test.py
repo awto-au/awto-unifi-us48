@@ -102,7 +102,7 @@ def cleanup_cmd(ports: tuple) -> str:
         f"{ns(n)} sh -c 'ip addr flush dev {p}; ip link set {p} netns 1' 2>/dev/null" for p in ports)
         + f"; kill $(cat {ST}/{n}.pid) 2>/dev/null; rm -f {ST}/{n}.pid; fi" for n in ("A", "B"))
     up = "; ".join(f"ip link set {p} up" for p in ports)
-    return f"pkill -f 'nc -l -p {TCP_PORT}' 2>/dev/null; {brs}; {back}; {up}"
+    return f"pkill -f '[n]c -l -p {TCP_PORT}' 2>/dev/null; {brs}; {back}; {up}"
 
 
 def guard_start(b: Board, ports: tuple, pps_ports: tuple, deadman_s: int) -> None:
@@ -415,7 +415,7 @@ def main() -> int:
     if b.apply and LOCK.exists():
         log(f"STOP: {LOCK} exists")
         return 2
-    todo = steps[:-1] if args[0] == "all" else (args[0],)
+    todo = tuple(x for x in steps[:-1] if x != "move") if args[0] == "all" else (args[0],)  # move: lookups per unit VLAN unverified, name it to run
     rc = 0
     for name in todo:
         try:
