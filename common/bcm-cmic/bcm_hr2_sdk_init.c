@@ -2,12 +2,14 @@
 /*
  * HR2 init phases written from the OpenBCM 6.5.16 SDK (src/soc/esw/hurricane2.c), not replayed from the stock trace (#233):
  * A5 soc_hu2_init_port_mapping, A7/A8 soc_hurricane2_misc_init, A9 _soc_hu2_tdm_init + mmu_init head, A10 soc_hurricane2_mmu_init,
- * A11/B2/B3/B5 port/VLAN/STG/stat defaults (bcm/esw port.c, vlan.c, stg.c; values from the stock trace where the SDK constant is not located).
+ * A11/B2/B3/B5 port/VLAN/STG/stat defaults (bcm/esw port.c, vlan.c, stg.c; values from the stock trace where the SDK constant is not located),
+ * B1 port MAC init (soc/common unimac.c, macutil.c), B4 cosq init (bcm/esw/hurricane/cosq.c).
  * Map and deviations from the stock trace: docs/sdk-init-map.md.
  * Shared by awto-uboot and the Linux module; verified offline by scripts/init_oracle.py.
  */
 #include <linux/bitfield.h>
 #include <linux/bits.h>
+#include <linux/delay.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>
 #include <linux/printk.h>
@@ -685,6 +687,17 @@ int bcm_hr2_port_defaults(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg
 	return s.bad;
 }
 
+/* Outer TPID index 0 for the port: EGR_VLAN_CONTROL_1, then PORT_TAB OUTER_TPID_ENABLE (_bcm_fb2_port_tpid_set). */
+static void tpid_outer(struct sdk *s, u32 port)
+{
+	u32 w[MAX_ENTRY_WORDS];
+
+	RMW_F(s, BLK_EPIPE, EGR_VLAN_CONTROL_1, PORT_REG(EGR_VLAN_CONTROL_1, port), OUTER_TPID_INDEX, 0);
+	mget(s, BLK_IPIPE, MEM_BASE(PORT_TAB) + port, w, MEM_WORDS(PORT_TAB));
+	FSET(w, PORT_TAB, OUTER_TPID_ENABLE, SDK_TPID_ENABLE);
+	mput(s, BLK_IPIPE, MEM_BASE(PORT_TAB) + port, w, MEM_WORDS(PORT_TAB));
+}
+
 /* B2: per port outer then inner TPID (_bcm_fb2_port_tpid_set firebolt/port.c:3763, inner TPID set), protocol indices, TPID pass. */
 int bcm_hr2_port_tpid(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
 {
@@ -694,12 +707,8 @@ int bcm_hr2_port_tpid(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
 	for (port = 0; port < NUM_PORT; port++) {
 		if (!(pbm & BIT(port)))
 			continue;
-		if (port) {		/* CPU: these two steps sit in the replayed B1 tail */
-			RMW_F(&s, BLK_EPIPE, EGR_VLAN_CONTROL_1, PORT_REG(EGR_VLAN_CONTROL_1, port), OUTER_TPID_INDEX, 0);
-			mget(&s, BLK_IPIPE, MEM_BASE(PORT_TAB) + port, w, MEM_WORDS(PORT_TAB));
-			FSET(w, PORT_TAB, OUTER_TPID_ENABLE, SDK_TPID_ENABLE);
-			mput(&s, BLK_IPIPE, MEM_BASE(PORT_TAB) + port, w, MEM_WORDS(PORT_TAB));
-		}
+		if (port)		/* CPU: done in the B1 tail */
+			tpid_outer(&s, port);
 		sct = FIELD_PREP(GENMASK(HR2_MEM_SYSTEM_CONFIG_TABLE_OUTER_TPID_ENABLE_BP + HR2_MEM_SYSTEM_CONFIG_TABLE_OUTER_TPID_ENABLE_LEN - 1,
 					 HR2_MEM_SYSTEM_CONFIG_TABLE_OUTER_TPID_ENABLE_BP), SDK_TPID_ENABLE);
 		mput(&s, BLK_IPIPE, MEM_BASE(SYSTEM_CONFIG_TABLE) + port, &sct, MEM_WORDS(SYSTEM_CONFIG_TABLE));
@@ -855,5 +864,317 @@ int bcm_hr2_stat_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
 	mput(&s, BLK_IPIPE, MEM_BASE(STG_TAB) + SDK_STG_DEFAULT, w, MEM_WORDS(STG_TAB));
 	mget(&s, BLK_EPIPE, MEM_BASE(EGR_VLAN_STG) + SDK_STG_DEFAULT, w, MEM_WORDS(EGR_VLAN_STG));
 	mput(&s, BLK_EPIPE, MEM_BASE(EGR_VLAN_STG) + SDK_STG_DEFAULT, w, MEM_WORDS(EGR_VLAN_STG));
+	return s.bad;
+}
+
+/* ---- B4: bcm_hu_cosq_init (hurricane_cosq.c:398) ---- */
+
+/* hurricane_cosq.c:54-66 */
+#define SDK_MMU_CELL_SIZE	128
+#define SDK_MMU_STATIC_BYTES	1536		/* static cells = 12 */
+#define SDK_MMU_RESET_BYTES	3072
+#define SDK_MMU_RED_DROP_PCT	60
+#define SDK_MMU_YELLOW_DROP_PCT	80
+#define SDK_CNG_PKT_GRANULARITY	4		/* BCM_HU_CNG_PKT_LIMIT_GRANULARITY */
+#define SDK_DYNCELL_LIMIT	6040		/* non-56147 */
+#define SDK_DYNCELL_RESET	6016
+#define SDK_IBP_CELL_LIMIT	80		/* 9728 / 128 + 4 */
+#define SDK_IBP_PKT_LIMIT	12
+#define SDK_NUM_COS		8		/* bcm_num_cos default BCM_COS_COUNT (cosq.c:150) */
+#define SDK_COSARB_WRR		2		/* bcm_hu_cosq_port_sched_set: WEIGHTED_ROUND_ROBIN mbits */
+
+/* Bandwidth clear, scheduler reset and MMU static/dynamic limits per port x cos (_bcm_hu_cosq_config_set :2666). */
+int bcm_hr2_cosq_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+	u32 pbm = pbmp_all(cfg), port, cos, i, val, hol;
+	u32 ncells = HR2_MEM_MMU_CBPDATA0_INDEX_MAX + 1, nports = pbmp_count(pbm) + 1;	/* NUM_ALL_PORT + CMIC port */
+	u32 scells = (SDK_MMU_STATIC_BYTES + SDK_MMU_CELL_SIZE - 1) / SDK_MMU_CELL_SIZE, sreset = scells;
+	u32 dyn = ncells - scells * SDK_NUM_COS * nports, dyn_reset = dyn - (SDK_MMU_RESET_BYTES + SDK_MMU_CELL_SIZE - 1) / SDK_MMU_CELL_SIZE;
+
+	/* trunk init, HiGig trunk tables: stock values, SDK function not located */
+	wreg(&s, BLK_IPIPE, HR2_HIGIG_TRUNK_CONTROL_OFFS, FIELD_PREP(HR2_HIGIG_TRUNK_CONTROL_ACTIVE_PORT_BITMAP_MASK, 0xf));
+	for (i = 0; i < HR2_HG_TRUNK_GROUP_NUMELS; i++) {
+		wreg(&s, BLK_IPIPE, GEN_IDX(HG_TRUNK_BITMAP, i), 0);
+		wreg(&s, BLK_IPIPE, GEN_IDX(HG_TRUNK_GROUP, i), 0);
+	}
+	for (port = 1; port < NUM_PORT; port++) {	/* bcm_hu_cosq_detach: bandwidth_set(0) for every non-CPU port and cos (:713) */
+		if (!(pbm & BIT(port)))
+			continue;
+		for (cos = 0; cos < SDK_NUM_COS; cos++) {
+			rmw(&s, BLK_MMU, PORT_COS(MAXBUCKETCONFIG, cos, port),
+			    HR2_MAXBUCKETCONFIG_MAX_REFRESH_MASK | HR2_MAXBUCKETCONFIG_MAX_THD_SEL_MASK, 0);
+			rmw(&s, BLK_MMU, PORT_COS(MINBUCKETCONFIG, cos, port),
+			    HR2_MINBUCKETCONFIG_MIN_REFRESH_MASK | HR2_MINBUCKETCONFIG_MIN_THD_SEL_MASK, 0);
+			wreg(&s, BLK_MMU, PORT_COS(MAXBUCKET, cos, port), 0);
+			wreg(&s, BLK_MMU, PORT_COS(MINBUCKET, cos, port), 0);
+			wreg(&s, BLK_MMU, PORT_COS(MINBUCKETCONFIG, cos, port), 0);	/* 0 kbit/s encodes to refresh 0, bucket 0 */
+			wreg(&s, BLK_MMU, PORT_COS(MAXBUCKETCONFIG, cos, port), 0);
+		}
+	}
+	for (port = 0; port < NUM_PORT; port++)		/* bcm_hu_cosq_port_sched_set(PBMP_ALL, WRR, weights 0) (:522) */
+		if (pbm & BIT(port))
+			wreg(&s, BLK_MMU, PORT_REG(XQCOSARBSEL, port), FIELD_PREP(HR2_XQCOSARBSEL_COSARB_MASK, SDK_COSARB_WRR));
+	for (port = 0; port < NUM_PORT; port++)		/* stock walks all 8 cos; the SDK loop runs to _hu_num_cosq (0 before config_set) */
+		if (pbm & BIT(port))
+			for (cos = 0; cos < SDK_NUM_COS; cos++)
+				rmw(&s, BLK_MMU, PORT_COS(WRRWEIGHT_COS, cos, port), HR2_WRRWEIGHT_COS_WEIGHT_MASK, 0);
+	/* bcm_hu_cosq_config_set(numq 8) -> _bcm_hu_cosq_config_set: static cells from MMU_STATIC_BYTES, rest dynamic */
+	rmw(&s, BLK_MMU, HR2_TOTALDYNCELLSETLIMIT_OFFS, HR2_TOTALDYNCELLSETLIMIT_TOTALDYNCELLSETLIMIT_MASK,
+	    FIELD_PREP(HR2_TOTALDYNCELLSETLIMIT_TOTALDYNCELLSETLIMIT_MASK, dyn));
+	rmw(&s, BLK_MMU, HR2_TOTALDYNCELLRESETLIMIT_OFFS, HR2_TOTALDYNCELLRESETLIMIT_TOTALDYNCELLRESETLIMIT_MASK,
+	    FIELD_PREP(HR2_TOTALDYNCELLRESETLIMIT_TOTALDYNCELLRESETLIMIT_MASK, dyn_reset));
+	for (port = 0; port < NUM_PORT; port++) {
+		if (!(pbm & BIT(port)))
+			continue;
+		rmw(&s, BLK_MMU, PORT_REG(DYNCELLLIMIT, port), HR2_DYNCELLLIMIT_DYNCELLSETLIMIT_MASK | HR2_DYNCELLLIMIT_DYNCELLRESETLIMIT_MASK,
+		    FIELD_PREP(HR2_DYNCELLLIMIT_DYNCELLSETLIMIT_MASK, SDK_DYNCELL_LIMIT) |
+		    FIELD_PREP(HR2_DYNCELLLIMIT_DYNCELLRESETLIMIT_MASK, SDK_DYNCELL_RESET));
+		for (cos = 0; cos < SDK_NUM_COS; cos++) {
+			rmw(&s, BLK_MMU, PORT_COS(LWMCOSCELLSETLIMIT, cos, port),
+			    HR2_LWMCOSCELLSETLIMIT_CELLSETLIMIT_MASK | HR2_LWMCOSCELLSETLIMIT_CELLRESETLIMIT_MASK,
+			    FIELD_PREP(HR2_LWMCOSCELLSETLIMIT_CELLSETLIMIT_MASK, scells) |
+			    FIELD_PREP(HR2_LWMCOSCELLSETLIMIT_CELLRESETLIMIT_MASK, sreset));
+			hol = FIELD_GET(HR2_HOLCOSPKTSETLIMIT_PKTSETLIMIT_MASK, rreg(&s, BLK_MMU, PORT_COS(HOLCOSPKTSETLIMIT, cos, port)));
+			wreg(&s, BLK_MMU, PORT_COS(CNGCOSPKTLIMIT0, cos, port),
+			     FIELD_PREP(HR2_CNGCOSPKTLIMIT0_CNGPKTSETLIMIT0_MASK, hol * SDK_MMU_RED_DROP_PCT / 100 / SDK_CNG_PKT_GRANULARITY));
+			wreg(&s, BLK_MMU, PORT_COS(CNGCOSPKTLIMIT1, cos, port),
+			     FIELD_PREP(HR2_CNGCOSPKTLIMIT1_CNGPKTSETLIMIT1_MASK, hol * SDK_MMU_YELLOW_DROP_PCT / 100 / SDK_CNG_PKT_GRANULARITY));
+		}
+		rmw(&s, BLK_MMU, PORT_REG(IBPCELLSETLIMIT, port), HR2_IBPCELLSETLIMIT_CELLSETLIMIT_MASK,
+		    FIELD_PREP(HR2_IBPCELLSETLIMIT_CELLSETLIMIT_MASK, SDK_IBP_CELL_LIMIT));
+		rmw(&s, BLK_MMU, PORT_REG(IBPPKTSETLIMIT, port), HR2_IBPPKTSETLIMIT_PKTSETLIMIT_MASK | HR2_IBPPKTSETLIMIT_RESETLIMITSEL_MASK,
+		    FIELD_PREP(HR2_IBPPKTSETLIMIT_PKTSETLIMIT_MASK, SDK_IBP_PKT_LIMIT));
+		rmw(&s, BLK_MMU, PORT_REG(IBPDISCARDSETLIMIT, port), HR2_IBPDISCARDSETLIMIT_DISCARDSETLIMIT_MASK,
+		    FIELD_PREP(HR2_IBPDISCARDSETLIMIT_DISCARDSETLIMIT_MASK, ncells - 1));
+	}
+	val = rreg(&s, BLK_MMU, HR2_MISCCONFIG_OFFS) & ~HR2_MISCCONFIG_SKIDMARKER_MASK;
+	wreg(&s, BLK_MMU, HR2_MISCCONFIG_OFFS, val | HR2_MISCCONFIG_DYNAMIC_MEMORY_EN_MASK | HR2_MISCCONFIG_HOL_CELL_SOP_DROP_EN_MASK |
+	     FIELD_PREP(HR2_MISCCONFIG_SKIDMARKER_MASK, 3));
+	return s.bad;
+}
+
+/* ---- B1: port MAC init, bcm_esw_port_init -> bcm_esw_port_probe + per-port settings (port.c:13618, :13650-13760) ---- */
+
+#define SDK_GE_FRAME_MAX	1518		/* mac_uni_init: IS_ST_PORT ? JUMBO : 1518 (unimac.c:240) */
+#define SDK_PAUSE_VALUE		0xc000		/* soc_feature_pause_control_update */
+#define SDK_PAUSE_QUANT		0xffff
+#define SDK_TX_IPG		12
+#define SDK_RSV_MASK		0x70		/* spn_GPORT_RSV_MASK default */
+#define SDK_DRAIN_TIMEOUT_US	10000		/* 1 jumbo (9728 B) at 10 Mbit/s = 7.8 ms, x1.25; idle port at init */
+
+struct mac {
+	struct sdk *s;
+	const struct bcm_hr2_cfg *cfg;
+	u32 blk, lane, port;
+	bool on;			/* GPORT block written (cfg->blks); off = only the MMU/EPIPE steps run, CC from the shadow */
+	u32 cc;
+};
+
+struct macs {
+	u32 mask2;			/* soc_link_mask2: linkscan mask, every port set at attach */
+	bool epc_done;
+};
+
+static u32 cc_get(struct mac *m)
+{
+	if (m->on)
+		m->cc = rreg(m->s, m->blk, HR2_COMMAND_CONFIG_OFFS + m->lane);
+	return m->cc;
+}
+
+static void cc_put(struct mac *m, u32 v)
+{
+	m->cc = v;
+	if (m->on)
+		wreg(m->s, m->blk, HR2_COMMAND_CONFIG_OFFS + m->lane, v);
+}
+
+/* _mac_uni_sw_reset (unimac.c:1797): the 2 us between the steps is the SDK's 5 clocks at 2.5 MHz, rounded up */
+static void uni_sw_reset(struct mac *m, bool assert)
+{
+	u32 cc = cc_get(m);
+
+	cc_put(m, assert ? cc | HR2_COMMAND_CONFIG_SW_RESET_MASK : cc & ~HR2_COMMAND_CONFIG_SW_RESET_MASK);
+	udelay(2);
+}
+
+/* mac_uni_pause_set (:1079): SW_RESET pulse around the write, nothing if unchanged */
+static void uni_pause_set(struct mac *m, bool tx, bool rx)
+{
+	u32 cc = cc_get(m), n = cc;
+
+	n = (n & ~HR2_COMMAND_CONFIG_PAUSE_IGNORE_MASK) | (rx ? 0 : HR2_COMMAND_CONFIG_PAUSE_IGNORE_MASK);
+	n = (n & ~HR2_COMMAND_CONFIG_IGNORE_TX_PAUSE_MASK) | (tx ? 0 : HR2_COMMAND_CONFIG_IGNORE_TX_PAUSE_MASK);
+	if (n == cc)
+		return;
+	uni_sw_reset(m, true);
+	cc_put(m, n | HR2_COMMAND_CONFIG_SW_RESET_MASK);
+	udelay(2);
+	uni_sw_reset(m, false);
+}
+
+/* soc_mmu_flush_enable (macutil.c:2605), BCM56150 group: one bit per logical port */
+static void mmu_flush(struct mac *m, bool on)
+{
+	u32 v = rreg(m->s, BLK_MMU, HR2_MMUFLUSHCONTROL_OFFS) & ~BIT(m->port);
+
+	wreg(m->s, BLK_MMU, HR2_MMUFLUSHCONTROL_OFFS, v | (on ? BIT(m->port) : 0));
+}
+
+/*
+ * soc_egress_drain_cells (macutil.c:2928): freeze egress metering (stock writes EGRMETERINGCONFIG only, not the SDK 6.5.16
+ * MAXBUCKETCONFIG loop), wait for the port's COSLCCOUNT to reach 0, thaw. Expiry: log + failed op.
+ */
+static void egress_drain(struct sdk *s, u32 port)
+{
+	u32 meter = rreg(s, BLK_MMU, PORT_REG(EGRMETERINGCONFIG, port)), cells, cos, us;
+
+	wreg(s, BLK_MMU, PORT_REG(EGRMETERINGCONFIG, port), 0);
+	for (us = 0;; us += 10) {
+		for (cells = 0, cos = 0; cos < SDK_NUM_COS; cos++)
+			cells += FIELD_GET(HR2_COSLCCOUNT_LCCOUNT_MASK, rreg(s, BLK_MMU, PORT_COS(COSLCCOUNT, cos, port)));
+		if (!cells)
+			break;
+		if (us >= SDK_DRAIN_TIMEOUT_US) {
+			pr_err("bcm-cmic: port %u egress drain: %u cells left after %u us\n", port, cells, us);
+			s->bad++;
+			break;
+		}
+		udelay(10);
+	}
+	wreg(s, BLK_MMU, PORT_REG(EGRMETERINGCONFIG, port), meter);
+}
+
+/* soc_link_mask2_set (link.c:405): EPC_LINK = link_fwd (0 at init) & mask2; first update only, the driver owns the bits later */
+static void link_mask2(struct mac *m, struct macs *st, bool add)
+{
+	if (add)
+		st->mask2 |= BIT(m->port);
+	else
+		st->mask2 &= ~BIT(m->port);
+	if (m->cfg->epc_link && !st->epc_done)
+		wreg(m->s, BLK_IPIPE, HR2_EPC_LINK_BMAP_64_OFFS, 0);
+	st->epc_done = true;
+}
+
+/* _mac_uni_drain_cells (:72) */
+static void uni_drain(struct mac *m)
+{
+	u32 fc = 0;
+	u32 cc = cc_get(m);
+	bool tx = !(cc & HR2_COMMAND_CONFIG_IGNORE_TX_PAUSE_MASK), rx = !(cc & HR2_COMMAND_CONFIG_PAUSE_IGNORE_MASK);
+
+	mmu_flush(m, true);
+	uni_pause_set(m, false, false);
+	if (m->on) {
+		fc = rreg(m->s, m->blk, HR2_FLUSH_CONTROL_OFFS + m->lane);
+		wreg(m->s, m->blk, HR2_FLUSH_CONTROL_OFFS + m->lane, fc | HR2_FLUSH_CONTROL_FLUSH_MASK);
+	}
+	egress_drain(m->s, m->port);
+	if (m->on)
+		wreg(m->s, m->blk, HR2_FLUSH_CONTROL_OFFS + m->lane, fc & ~HR2_FLUSH_CONTROL_FLUSH_MASK);
+	uni_pause_set(m, tx, rx);
+	mmu_flush(m, false);
+}
+
+/* mac_uni_enable_set (:386); no-op if already in the requested state (TX, RX and the mask2 membership) */
+static void uni_enable(struct mac *m, struct macs *st, bool enable)
+{
+	u32 cc = cc_get(m), txrx = HR2_COMMAND_CONFIG_TX_ENA_MASK | HR2_COMMAND_CONFIG_RX_ENA_MASK;
+	bool member = st->mask2 & BIT(m->port);
+
+	if (!!(cc & HR2_COMMAND_CONFIG_TX_ENA_MASK) == enable && !!(cc & HR2_COMMAND_CONFIG_RX_ENA_MASK) == enable && member == enable)
+		return;
+	uni_sw_reset(m, true);
+	cc_put(m, (cc | HR2_COMMAND_CONFIG_SW_RESET_MASK) & ~txrx);
+	udelay(2);
+	uni_sw_reset(m, false);
+	if (!enable) {
+		link_mask2(m, st, false);
+		uni_drain(m);
+		uni_sw_reset(m, true);
+	} else {
+		cc_put(m, (cc & ~HR2_COMMAND_CONFIG_SW_RESET_MASK) | txrx);
+		udelay(2);
+		link_mask2(m, st, true);
+		uni_sw_reset(m, true);
+		uni_sw_reset(m, false);
+	}
+}
+
+/* mac_uni_init (:222): frame size, command config, RSV masks, pause, IPG; GE port = 1000M, not ST/HiGig, no SGMII autoneg */
+static void uni_init(struct mac *m)
+{
+	u32 cc, n;
+
+	if (m->on)
+		wreg(m->s, m->blk, HR2_FRM_LENGTH_OFFS + m->lane, SDK_GE_FRAME_MAX);	/* RX is off in the reset state */
+	uni_sw_reset(m, true);
+	cc = n = cc_get(m);
+	n &= ~(HR2_COMMAND_CONFIG_TX_ENA_MASK | HR2_COMMAND_CONFIG_RX_ENA_MASK | HR2_COMMAND_CONFIG_ETH_SPEED_MASK |
+	       HR2_COMMAND_CONFIG_PAD_EN_MASK | HR2_COMMAND_CONFIG_PAUSE_FWD_MASK | HR2_COMMAND_CONFIG_PAUSE_IGNORE_MASK |
+	       HR2_COMMAND_CONFIG_IGNORE_TX_PAUSE_MASK | HR2_COMMAND_CONFIG_TX_ADDR_INS_MASK | HR2_COMMAND_CONFIG_HD_ENA_MASK |
+	       HR2_COMMAND_CONFIG_LOOP_ENA_MASK | HR2_COMMAND_CONFIG_LINE_LOOPBACK_MASK | HR2_COMMAND_CONFIG_RX_ERR_DISC_MASK |
+	       HR2_COMMAND_CONFIG_ENA_EXT_CONFIG_MASK);
+	n |= FIELD_PREP(HR2_COMMAND_CONFIG_ETH_SPEED_MASK, 2) | HR2_COMMAND_CONFIG_PROMIS_EN_MASK | HR2_COMMAND_CONFIG_CRC_FWD_MASK |
+	     HR2_COMMAND_CONFIG_NO_LGTH_CHECK_MASK | HR2_COMMAND_CONFIG_CNTL_FRM_ENA_MASK;
+	if (n != cc)
+		cc_put(m, n);
+	if (m->on) {					/* soc_packet_purge_control_init (macutil.c:3832) */
+		wreg(m->s, m->blk, HR2_GPORT_RSV_MASK_OFFS, SDK_RSV_MASK);
+		wreg(m->s, m->blk, HR2_GPORT_STAT_UPDATE_MASK_OFFS, SDK_RSV_MASK);
+	}
+	uni_sw_reset(m, false);
+	if (!m->on)
+		return;
+	wreg(m->s, m->blk, HR2_PAUSE_CONTROL_OFFS + m->lane,
+	     HR2_PAUSE_CONTROL_ENABLE_MASK | FIELD_PREP(HR2_PAUSE_CONTROL_VALUE_MASK, SDK_PAUSE_VALUE));
+	wreg(m->s, m->blk, HR2_PAUSE_QUANT_OFFS + m->lane, SDK_PAUSE_QUANT);
+	wreg(m->s, m->blk, HR2_TX_IPG_LENGTH_OFFS + m->lane, SDK_TX_IPG);
+}
+
+/* soc_port_credit_reset (macutil.c:3277) for a TSC port: EGR_PORT_CREDIT_RESET at the physical port; XLPORT_ENABLE/TXFIFO steps (blk 5/6) not in C */
+static void xl_credit_reset(struct sdk *s, u32 phys)
+{
+	u32 one = FIELD_PREP(GENMASK(HR2_MEM_EGR_PORT_CREDIT_RESET_VALUE_BP + HR2_MEM_EGR_PORT_CREDIT_RESET_VALUE_LEN - 1,
+				     HR2_MEM_EGR_PORT_CREDIT_RESET_VALUE_BP), 1), zero = 0;
+
+	mput(s, BLK_EPIPE, MEM_BASE(EGR_PORT_CREDIT_RESET) + phys, &one, MEM_WORDS(EGR_PORT_CREDIT_RESET));
+	mput(s, BLK_EPIPE, MEM_BASE(EGR_PORT_CREDIT_RESET) + phys, &zero, MEM_WORDS(EGR_PORT_CREDIT_RESET));
+}
+
+int bcm_hr2_port_mac(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+	struct macs st = { .mask2 = pbmp_all(cfg) & ~1U };
+	struct mac m;
+	unsigned int pass, i, phys;
+
+	for (pass = 0; pass < 2; pass++) {
+		/* pass 0 = bcm_esw_port_probe (_bcm_port_mac_init: mac init, then disable), pass 1 = per-port settings loop
+		 * (_bcm_port_mode_setup enable, bcm_esw_port_enable_set(FALSE): PHY-disable reset pulse, MAC disable) */
+		for (i = 0; i < cfg->nge; i++) {
+			m = (struct mac){ .s = &s, .cfg = cfg, .blk = cfg->ge[i].blk, .lane = cfg->ge[i].lane, .port = cfg->ge[i].logical,
+					  .on = blk_on(cfg, cfg->ge[i].blk), .cc = 0x010000d8 };	/* COMMAND_CONFIG reset value */
+			if (!pass) {
+				uni_init(&m);
+				uni_enable(&m, &st, false);
+				continue;
+			}
+			uni_enable(&m, &st, true);
+			link_mask2(&m, &st, false);
+			uni_sw_reset(&m, true);		/* MAC_CONTROL_SET(DISABLE_PHY): same SW_RESET pulse */
+			uni_sw_reset(&m, false);
+			uni_enable(&m, &st, false);
+		}
+		for (phys = cfg->xl_phys0; phys < cfg->nphys; phys++) {	/* TSC (XLMAC) ports: only the credit reset and drain reach MMU/EPIPE */
+			if (cfg->p2l[phys] < 0)
+				continue;
+			xl_credit_reset(&s, phys);
+			egress_drain(&s, cfg->p2l[phys]);
+		}
+	}
+	tpid_outer(&s, 0);				/* CPU port: _bcm_fb2_port_tpid_set, outer step */
 	return s.bad;
 }

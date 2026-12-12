@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """init_oracle_phase: SDK hooks alone vs the stock ops of their phases, op by op (#233).
 
-Usage: python3 scripts/init_oracle_phase.py [--full] [A5,A7,A8,A9,A10,A11,B2,B3,B5]
+Usage: python3 scripts/init_oracle_phase.py [--full] [A5,A7,A8,A9,A10,A11,B1,B2,B3,B4,B5]
 - Per phase: builds the hook alone (tools/init_oracle_hooks_entry.c, mock with regdb reset values + PRELOAD below), compares
   the op sequence (kind, block, address, data) and the final value per key with the stock ops of that phase.
 - Default = production config: only what the replay kept (filter of gen_bcm_hr2_init.py: no GPORT1/2, XLPORT, SER, EPC_LINK, late/zero tables).
@@ -18,14 +18,14 @@ from _cli import help_guard  # noqa: E402
 
 # Register state left by the previous phase (hooks run alone here); other reads: regdb reset values + scripts/init_oracle_preload.txt.
 # A11, B2, B3, B5: pre-state = the stock state (last write of every key) before the phase's first op, as "rst" lines (below written values).
-SEEDED = ("A11", "B2", "B3", "B5")
+SEEDED = ("A11", "B1", "B2", "B3", "B4", "B5")
 PRELOAD = {
     "A5": "",
     "A7": "",
     "A8": "",
     "A9": "12 02025a00 1d61\n",           # MISCCONFIG after A7 (METERING_CLK_EN)
     "A10": "12 02025a00 1d6d\n",          # MISCCONFIG after A9 (SKIDMARKER = 3)
-    "A11": "", "B2": "", "B3": "", "B5": "",
+    "A11": "", "B1": "", "B2": "", "B3": "", "B4": "", "B5": "",
 }
 
 
@@ -41,7 +41,7 @@ def seed_lines(ops, ph, p):
 def main() -> int:
     args = [a for a in sys.argv[1:] if a != "--full"]
     full = "--full" in sys.argv
-    phases = (args[0] if args else "A5,A7,A8,A9,A10,A11,B2,B3,B5").split(",")
+    phases = (args[0] if args else "A5,A7,A8,A9,A10,A11,B1,B2,B3,B4,B5").split(",")
     io.BUILD.mkdir(parents=True, exist_ok=True)
     ops = io.load_stock()
     ph, _ids = io.assign_phases(ops, io.Namer())
@@ -52,7 +52,7 @@ def main() -> int:
         pre.write_text(PRELOAD[p] + (seed_lines(ops, ph, p) if p in SEEDED else ""))
         seq, st, _info = io.build_ours(["tools/init_oracle_hooks_entry.c", "common/bcm-cmic/bcm_hr2_sdk_init.c"], f"hook_{p}", io.DEFAULT_MASK,
                                        str(pre), ["ORACLE_FULL"] if full else [])
-        want = [(i, o) for i, o in enumerate(ops) if ph[i] == p and not (p == "A5" and o.blk in (5, 6)) and (full or not drop[i])]
+        want = [(i, o) for i, o in enumerate(ops) if ph[i] == p and not (p in ("A5", "B1") and o.blk in (5, 6)) and (full or not drop[i])]
         ex = {o.key: o.words for _i, o in want}
         mm = [k for k in ex if st.get(k) != ex[k]]
         extra = [k for k in st if k not in ex]

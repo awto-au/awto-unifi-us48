@@ -219,6 +219,10 @@ int bcm_hr2_port_tpid(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 int bcm_hr2_vlan_stg(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 /* B5: CPU COS map, debug counter selects, per-port counter clear, port table rewrite (bcm_stat_init). */
 int bcm_hr2_stat_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+/* B1: GE MAC init + disable (mac_uni_init, mac_uni_enable_set), TSC port credit reset/drain, CPU outer TPID (bcm_esw_port_probe). */
+int bcm_hr2_port_mac(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+/* B4: bandwidth/scheduler reset and MMU static/dynamic limits (bcm_hu_cosq_init). */
+int bcm_hr2_cosq_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 /* Unit 1 (generated from the stock unit-1 trace): cold init = CMIC ring map/timeout/MIIM rate + the filtered write list. */
 int bcm_hr2_u1_cold_init(struct bcm_cmic_unit *u, unsigned int mask, int *ops, int *errs);
 /* Unit 1 TSC0 xe49/xe50 10G SFI bring-up after a chip reset (bcm_cmic_hr2_tsc.c): fw = microcode image (us48-tsc.bin). */
