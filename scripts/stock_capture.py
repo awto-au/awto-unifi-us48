@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""stock_capture: read-only snapshot of a RAM-booted stock: system, configs, PCI, CLI `show`, userspace syscalls, idle S-channel (#78, #172).
+"""stock_capture: read-only snapshot of a RAM-booted stock: system, configs, PCI, CLI `show`, userspace syscalls (#78, #172).
 
 Usage: stock_capture.py [--no-strace] [--strace-s 30]      (stock ready: stock_ramboot.py + stock_wait_ready.py)
 Writes tmp/stock_capture/<YYYYMMDD-HHMMSS>/: sys/*.txt (proc, sysfs, PCI config space, mounts, net, mtd), cfg/ (/etc, /var/etc, /usr/etc/switch),
-cli/*.txt (FastPath `show`), strace/<app>.txt (private/tools/strace-arm on every process except switchdrvr), schan_idle.log (tools/schan_trace.c, switchdrvr).
+cli/*.txt (FastPath `show`), strace/<app>.txt (private/tools/strace-arm on every process except switchdrvr; no tracer on switchdrvr: it hung stock).
 Read-only on the switch: only /tmp files are created and removed. Contents can hold passwords: stays under tmp/, never commit.
 Bounds: each ssh 60 s (cat of a tree ~2 s); strace per app --strace-s (30 s default, 12 apps in parallel); log tmp/logs/stock_capture.log.
 """
@@ -87,20 +87,16 @@ def main() -> int:
         if len(f) == 2 and f[1] and "switchdrvr" not in f[1] and "ps" != f[1] and "sshd" not in f[1] and "dropbear" not in f[1]:
             apps.setdefault(os.path.basename(f[1]), f[0])
     sh("cat > /tmp/strace && chmod +x /tmp/strace", stdin=(ROOT / "private/tools/strace-arm").read_bytes(), timeout=60)
-    sh("cat > /tmp/schan_trace && chmod +x /tmp/schan_trace", stdin=(ROOT / "tmp/schan_trace").read_bytes(), timeout=60)
-    pid = sh("pidof switchdrvr").split()[0]
-    sh(f"nohup /tmp/schan_trace -p {pid} -o /tmp/schan_idle.log >/dev/null 2>&1 &")
     if not a.no_strace:
         for app, p in apps.items():
             sh(f"nohup /tmp/strace -f -tt -s 96 -p {p} -o /tmp/st_{app}.txt >/dev/null 2>&1 &")
         log(f"strace on {sorted(apps)} for {a.strace_s} s")
     time.sleep(a.strace_s)
-    sh("pkill -INT strace; pkill -INT schan_trace; sleep 1; pkill strace; pkill schan_trace; true")
+    sh("pkill -INT strace; sleep 1; pkill strace; true")
     for app in apps:
         if not a.no_strace:
             (out / "strace" / f"{app}.txt").write_bytes(d.ssh(HOST, f"cat /tmp/st_{app}.txt", timeout=60).stdout)
-    (out / "schan_idle.log").write_bytes(d.ssh(HOST, "cat /tmp/schan_idle.log", timeout=60).stdout)
-    sh("rm -f /tmp/strace /tmp/schan_trace /tmp/schan_idle.log /tmp/st_*.txt")
+    sh("rm -f /tmp/strace /tmp/st_*.txt")
     log("done")
     return 0
 

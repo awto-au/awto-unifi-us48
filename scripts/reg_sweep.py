@@ -2,7 +2,7 @@
 """reg_sweep: read regdb registers (gen + per-port) of both chips on ours or stock, and diff them (#172, #78).
 
 Usage:
-  reg_sweep.py ours  [--out tmp/regsweep/ours.txt]  [--pattern RE] [--blocks 0xa,0xb,0xc] [--ports 30]
+  reg_sweep.py ours  [--out tmp/regsweep/ours.txt]  [--pattern RE] [--blocks 0xa,0xb,0xc] [--ports 30] [--extras]
   reg_sweep.py stock [--out tmp/regsweep/stock.txt] [--host IP] [same filters]     stock: tmp/tsc_read pushed over ssh ubnt
   reg_sweep.py diff A B                              keys whose values differ
 - Default pattern: pause / flow control / thresholds (PAUSE|FLOW|XOFF|IBP|E2EFC|HOL|DYN|PGSTATE|MISCCONFIG|COMMAND_CONFIG|XLMAC_PAUSE|PFC|LLFC|BKP|THRESH|LIMIT).
@@ -45,9 +45,21 @@ def rows(pattern: str, blocks: set[int], nports: int):
     return out
 
 
+def extras():
+    """MAC pause registers addressed per lane: GPORT blocks 2-4 x lanes 0-7 (UniMAC COMMAND_CONFIG, PAUSE_CONTROL, PAUSE_QUANT), XLPORT 5-7 x 4 lanes XLMAC_PAUSE_CTRL."""
+    out = []
+    for blk in (2, 3, 4):
+        for lane in range(8):
+            out += [(blk, "UNIMAC_COMMAND_CONFIG", f"b{blk}/l{lane}", 0x10200 | lane, 1), (blk, "UNIMAC_PAUSE_CONTROL", f"b{blk}/l{lane}", 0x1CC00 | lane, 1),
+                    (blk, "UNIMAC_PAUSE_QUANT", f"b{blk}/l{lane}", 0x10600 | lane, 1)]
+    for blk in (5, 6, 7):
+        out += [(blk, "XLMAC_PAUSE_CTRL", f"b{blk}/l{lane}", 0x60D00 | lane, 2) for lane in range(4)]
+    return out
+
+
 def sweep(kind: str, a) -> None:
     lines = []
-    rs = rows(a.pattern, {int(x, 0) for x in a.blocks.split(",")}, a.ports)
+    rs = rows(a.pattern, {int(x, 0) for x in a.blocks.split(",")}, a.ports) + (extras() if a.extras else [])
     for unit in (0, 1):
         if kind == "ours":  # through the driver's locked schan parameter, not /dev/mem
             vals = []
@@ -75,6 +87,7 @@ def main() -> int:
     ap.add_argument("--pattern", default=DEFAULT_PATTERN)
     ap.add_argument("--blocks", default="0xa,0xb,0xc")
     ap.add_argument("--ports", type=int, default=30)
+    ap.add_argument("--extras", action="store_true", help="add per-lane UniMAC / XLMAC pause registers")
     ap.add_argument("--host", default=hg.tld._ipreg.ip("us48-mgmt") if hasattr(hg.tld, "_ipreg") else None)
     a = ap.parse_args()
     if a.cmd == "diff":
