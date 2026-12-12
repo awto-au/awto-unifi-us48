@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """gen_bcm_hr2_init — filtered stock unit-0 S-channel write trace -> common/bcm-cmic/bcm_cmic_hr2_init_data.h.
 
-Usage: scripts/gen_bcm_hr2_init.py [--unit 0|1] [--skip-phases A5,A10|none]   (default 0; unit 1 -> bcm_cmic_hr2_init1_data.h, CPU + xe ports 26/27 + XLPORT0, no x file)
-- --skip-phases (unit 0, default A5,A10, none = full replay): ops of those init_phases.PHASES ids are not emitted; one hook marker
+Usage: scripts/gen_bcm_hr2_init.py [--unit 0|1] [--skip-phases A5,A7,A8,A9,A10|none]   (default 0; unit 1 -> bcm_cmic_hr2_init1_data.h, CPU + xe ports 26/27 + XLPORT0, no x file)
+- --skip-phases (unit 0, default A5,A7,A8,A9,A10, none = full replay): ops of those init_phases.PHASES ids are not emitted; one hook marker
   (cat 0xfd, index in HOOKS) stands at the first op of each run, bcm_cmic_hr2_init.c calls the C replacement there (docs/sdk-init-map.md).
 - Input: tmp/schan_stock_init.log (raw S-channel trace, unit u0) + tmp/schan_stock_writes.txt (register names per seq).
 - Name filter applies to the TOP block (16) only. Keeps, in trace order, the chip-global init plus the CPU port (0) and front 1 (logical 2, GPORT0 lane 7) entries.
@@ -15,6 +15,7 @@ Usage: scripts/gen_bcm_hr2_init.py [--unit 0|1] [--skip-phases A5,A10|none]   (d
 """
 import collections
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -23,23 +24,29 @@ import schan_summarize as ss  # noqa: E402
 from _cli import help_guard  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-RAW = ROOT / "tmp/schan_stock_init.log"
-NAMED = ROOT / "tmp/schan_stock_writes.txt"
+def _data(rel):
+    """tmp/ is gitignored: a worktree reads the main checkout's copy."""
+    main = Path(subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "--git-common-dir"], text=True).strip()).resolve().parent
+    return next((b / rel for b in (ROOT, main) if (b / rel).exists()), ROOT / rel)
+
+
+RAW = _data("tmp/schan_stock_init.log")
+NAMED = _data("tmp/schan_stock_writes.txt")
 OUT = ROOT / "common/bcm-cmic/bcm_cmic_hr2_init_data.h"
 OUT_X = ROOT / "common/bcm-cmic/bcm_cmic_hr2_init_x.h"
 LOG = ROOT / "tmp/logs/gen_bcm_hr2_init.log"
 SEQ_LO, SEQ_HI = 1108, 10**9    # whole trace: stock reconfigures MMU/ports after seq 59000 (second pass at ~124000)
 MEM_SEQ_HI = 59000               # tables after this are runtime VLAN/L2 churn
 CAT_HOOK = 0xfd                  # entry = 0xfd << 24 | hook index; order = hooks[] in bcm_cmic_hr2_init.c
-HOOKS = ["A5", "A10"]            # phase id -> hook index
-SKIP = ["A5", "A10"]
+HOOKS = ["A5", "A7", "A8", "A9", "A10"]   # phase id -> hook index
+SKIP = list(HOOKS)
 if "--skip-phases" in sys.argv:
     _v = sys.argv[sys.argv.index("--skip-phases") + 1]
     SKIP = [] if _v == "none" else _v.split(",")
 UNIT = 1 if "--unit" in sys.argv and sys.argv[sys.argv.index("--unit") + 1] == "1" else 0
 if UNIT == 1:
     # unit 1 runs the same init 23415 seqs later (first write 24523 vs 1108); names come from the u1 writes file
-    NAMED = ROOT / "tmp/schan_stock_writes_u1.txt"
+    NAMED = _data("tmp/schan_stock_writes_u1.txt")
     OUT = ROOT / "common/bcm-cmic/bcm_cmic_hr2_init1_data.h"
     OUT_X = ROOT / "tmp/hr2_init1_x_unused.h"
     SEQ_LO, MEM_SEQ_HI = 24523, 59000 + 24523 - 1108

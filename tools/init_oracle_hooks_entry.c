@@ -1,8 +1,30 @@
-// Oracle entry for scripts/init_oracle_phase.py: the A5/A10 hooks alone (no replay).
+// Oracle entries for scripts/init_oracle_phase.py: one SDK hook alone (no replay). ORACLE_FULL = all GPORT/XLPORT blocks + EPC_LINK.
 #include "bcm_cmic.h"
-int hooks_only(struct bcm_cmic_unit *u, unsigned int mask, int *ops, int *errs)
+
+static const struct bcm_hr2_cfg *cfg(void)
 {
-	*errs = bcm_hr2_port_maps(u, &bcm_hr2_u0_cfg) + bcm_hr2_mmu_init(u, &bcm_hr2_u0_cfg);
-	*ops = bcm_hr2_sdk_ops;
-	return 0;
+#ifdef ORACLE_FULL
+	static struct bcm_hr2_cfg full;
+
+	full = bcm_hr2_u0_cfg;
+	full.blks = ~0U;
+	full.epc_link = true;
+	return &full;
+#else
+	return &bcm_hr2_u0_cfg;
+#endif
 }
+
+#define HOOK(name, fn) \
+	int name(struct bcm_cmic_unit *u, unsigned int mask, int *ops, int *errs) \
+	{ \
+		*errs = fn(u, cfg()); \
+		*ops = bcm_hr2_sdk_ops; \
+		return 0; \
+	}
+
+HOOK(hook_A5, bcm_hr2_port_maps)
+HOOK(hook_A7, bcm_hr2_core_misc)
+HOOK(hook_A8, bcm_hr2_port_enable)
+HOOK(hook_A9, bcm_hr2_tdm_init)
+HOOK(hook_A10, bcm_hr2_mmu_init)

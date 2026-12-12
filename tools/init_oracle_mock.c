@@ -2,8 +2,9 @@
 /*
  * Recording mock of the bcm_cmic S-channel/MMIO API for scripts/init_oracle.py (host build, no board).
  * - bcm_cmic_schan_op records every write op in order: "W <op> <blk> <addr> <nwords> <words...>" (hex).
- * - Reads never block: preload > last written value > 0; READY masks are OR-ed in so DONE polls end at once.
- * - MMIO: "C <off> <val>" per writel; delays: "D <us>". Preload file lines: "<blk> <addr> <w0> [w1..]" or "ready <blk> <addr> <mask>".
+ * - Reads never block: preload > last written value > register reset default > 0; READY masks are OR-ed in so DONE polls end at once.
+ * - MMIO: "C <off> <val>" per writel; delays: "D <us>". Preload file lines: "<blk> <addr> <w0> [w1..]", "ready <blk> <addr> <mask>"
+ *   or "rst <blk> <addr> <w0> [w1]" (reset default, written by init_oracle.py from regdb rst_lo/rst_hi).
  * Usage: init_oracle_run <record-file> [mask-hex] [preload-file]; entry = ORACLE_ENTRY (default bcm_hr2_u0_cold_init).
  */
 #include <linux/errno.h>
@@ -22,6 +23,7 @@ int ORACLE_ENTRY(struct bcm_cmic_unit *u, unsigned int mask, int *ops, int *errs
 struct slot { u32 blk, addr; int used, n; u32 w[MAXW]; };
 static struct slot *state;	/* last written / preloaded value per (blk, addr) */
 static struct slot *preload;
+static struct slot *rstdef;	/* regdb reset values of never-written registers */
 static struct { u32 blk, addr, mask; } ready[64] = {
 	{ 10, 0x02000300, 1u << 18 },	/* ING_HW_RESET_CONTROL_2 DONE */
 	{ 11, 0x02000100, 1u << 18 },	/* EGR_HW_RESET_CONTROL_1 DONE */
@@ -99,6 +101,8 @@ int bcm_cmic_schan_op(struct bcm_cmic_unit *u, u32 op, u32 blk, u32 addr, u32 *d
 		s = find(preload, blk, addr, 0);
 		if (!s)
 			s = find(state, blk, addr, 0);
+		if (!s)
+			s = find(rstdef, blk, addr, 0);
 		for (i = 0; s && i < words && i < s->n; i++)
 			data[i] = s->w[i];
 		for (i = 0; i < nready; i++)
@@ -127,7 +131,12 @@ static void load_preload(const char *path)
 		unsigned int blk, addr, m, w[MAXW];
 		int n;
 
-		if (sscanf(ln, "ready %u %x %x", &blk, &addr, &m) == 3 && nready < 64) {
+		if ((n = sscanf(ln, "rst %u %x %x %x", &blk, &addr, &w[0], &w[1])) >= 3) {
+			struct slot *s = find(rstdef, blk, addr, 1);
+
+			s->n = n - 2;
+			memcpy(s->w, w, s->n * 4);
+		} else if (sscanf(ln, "ready %u %x %x", &blk, &addr, &m) == 3 && nready < 64) {
 			ready[nready].blk = blk;
 			ready[nready].addr = addr;
 			ready[nready++].mask = m;
@@ -153,6 +162,7 @@ int main(int argc, char **argv)
 	}
 	state = calloc(SLOTS, sizeof(*state));
 	preload = calloc(SLOTS, sizeof(*preload));
+	rstdef = calloc(SLOTS, sizeof(*rstdef));
 	rec = fopen(argv[1], "w");
 	if (!rec) {
 		perror(argv[1]);

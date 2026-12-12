@@ -1,0 +1,4 @@
+# Mock read values for registers whose regdb reset value is unusable (read by SDK read-modify-write code). Format: <blk> <addr> <w0> [w1]
+# Pre-state = stock post-value for the bits the SDK code does not touch; never a measured chip default (docs/sdk-init-map.md, oracle limits).
+16 02039000 0006c0c9   # TOP_CORE_PLL_CTRL4: stock writes MSTR_CH0_MDIV only; the CH0_MDIV bits are overwritten
+16 02032400 0fffffff   # TOP_CLOCKING_ENFORCE_PSG: stock clears bit 27 (XLPORT); regdb reset 0 is not the chip's

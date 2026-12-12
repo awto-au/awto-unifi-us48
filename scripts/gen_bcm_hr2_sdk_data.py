@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""gen_bcm_hr2_sdk_data: register/memory names + unit-0 port map for the SDK-derived init -> common/bcm-cmic/bcm_cmic_hr2_sdk_data.h (#233).
+"""gen_bcm_hr2_sdk_data: register/memory names + unit-0 port map (p2l, GE block/lane, HiGig) for the SDK-derived init -> common/bcm-cmic/bcm_cmic_hr2_sdk_data.h (#233).
 
 Usage: python3 scripts/gen_bcm_hr2_sdk_data.py [--check]
 - Registers/memories: the subset used by bcm_hr2_sdk_init.c (REGS, MEMS below), names and masks copied from regdb/hr2-regs.h
@@ -25,8 +25,20 @@ REGS = ["HOLCOSPKTSETLIMIT", "HOLCOSPKTRESETLIMIT", "HOLCOSMINXQCNT", "LWMCOSCEL
         "E2EFC_CNT_SET_LIMIT", "E2EFC_CNT_RESET_LIMIT", "E2EFC_CNT_DISC_LIMIT", "E2EFC_HG_MIN_TX_TIMER",
         "E2EFC_HG_MAX_TX_TIMER", "IE2E_CONTROL", "TOTALDYNCELLSETLIMIT", "TOTALDYNCELLRESETLIMIT", "PKTAGINGTIMER",
         "PKTAGINGLIMIT", "SW2_RAM_CONTROL_4", "L2_USER_ENTRY_CAM_DBGCTRL", "VLAN_SUBNET_CAM_DBGCTRL",
-        "MMUPORTENABLE", "MISCCONFIG", "EGR_LOGICAL_TO_PHYSICAL_PORT_NUMBER_MAPPING", "LOG_TO_PHY_PORT_MAPPING"]
+        "MMUPORTENABLE", "MISCCONFIG", "EGR_LOGICAL_TO_PHYSICAL_PORT_NUMBER_MAPPING", "LOG_TO_PHY_PORT_MAPPING",
+        # A7 / A8 / A9
+        "TOP_CORE_PLL_CTRL4", "TOP_CORE_PLL_CTRL2", "UMAC_EEE_REF_COUNT", "MII_EEE_WAKE_TIMER", "GMII_EEE_WAKE_TIMER",
+        "MII_EEE_DELAY_ENTRY_TIMER", "GMII_EEE_DELAY_ENTRY_TIMER", "L2_AUX_HASH_CONTROL", "L3_AUX_HASH_CONTROL",
+        "EPC_LINK_BMAP_64", "GPORT_CONFIG", "XLPORT_CONFIG", "XLPORT_SOFT_RESET", "XLPORT_MODE_REG", "XLPORT_ENABLE_REG",
+        "ING_CONFIG_64", "EGR_CONFIG_1", "EGR_VLAN_CONTROL_1", "MC_CONTROL_1", "MC_CONTROL_2", "MC_CONTROL_3", "MC_CONTROL_4",
+        "EGR_MC_CONTROL_1", "EGR_MC_CONTROL_2", "SW2_FP_DST_ACTION_CONTROL", "EGR_PORT", "IEGR_PORT",
+        "XLPORT_LED_CHAIN_CONFIG", "TOP_CLOCKING_ENFORCE_PSG", "XLPORT_POWER_SAVE", "XLPORT_XGXS0_CTRL_REG",
+        "IARB_TDM_CONTROL", "IP_TO_CMICM_CREDIT_TRANSFER", "CFAPCONFIG"] + [f"GE{n}_EEE_CONFIG" for n in range(8)]
 MEMS = ["ING_PHYSICAL_TO_LOGICAL_PORT_NUMBER_MAPPING_TABLE", "PORT_TAB"]
+MEM_FIELDS = ["IARB_TDM_TABLE", "MMU_ARB_TDM_TABLE", "EGR_ENABLE", "MMU_CFAP"]   # all macros incl. field BP/LEN
+GPORT_BLK0 = 2    # S-channel block of GPORT0 (regdb/hr2_blocks.tsv); QSGMII<n> = GPORT<n>
+XLPORT_BLK0 = 5
+XL_PHYS0 = 26     # first TSC physical port (SDK hurricane2.c port map); 4 physical ports per XLPORT block
 
 
 def build() -> str:
@@ -55,10 +67,20 @@ def build() -> str:
                 n += 1
         if n != 2:
             sys.exit(f"{m}: memory macros missing in regdb/hr2-regs.h")
+    for m in MEM_FIELDS:
+        n = 0
+        for ln in hdr:
+            if re.match(rf"#define HR2_MEM_{m}_(BASE|INDEX_MAX|\w+_BP|\w+_LEN) ", ln):
+                o.append(ln)
+                n += 1
+        if n < 2:
+            sys.exit(f"{m}: memory macros missing in regdb/hr2-regs.h")
     # per-port phys -> logical; entries not in ports.toml stay -1
     p2l = [-1] * NPHYS
     p2l[0] = 0
     hg = 0
+    ge = []
+    gt1g = False
     for p in hwdb.lite().ports:
         if p["unit"] == 0:
             if p2l[p["phys"]] != -1:
@@ -66,6 +88,21 @@ def build() -> str:
             p2l[p["phys"]] = p["logical"]
             if p["phy"] == "higig":
                 hg |= 1 << p["logical"]
+            if p["phys"] >= XL_PHYS0:
+                gt1g |= p["phy"] == "higig" or p.get("speed_cap", 10000) > 1000   # SDK port_speed_max > 1000
+            else:
+                m = re.fullmatch(r"QSGMII(\d) lane (\d)", p["lane"])
+                if not m:
+                    sys.exit(f"port {p['logical']}: lane '{p['lane']}' is not 'QSGMII<n> lane <m>'")
+                ge.append((p["logical"], GPORT_BLK0 + int(m.group(1)), int(m.group(2))))
+    ge.sort()
+    o += ["", "/* GE ports of unit 0: { logical, S-channel block (GPORT0 = %d), lane } from ports.toml 'QSGMII<n> lane <m>' */" % GPORT_BLK0,
+          "#define BCM_HR2_U0_GE_N\t%d" % len(ge), "#define BCM_HR2_U0_GE { \\"]
+    o += [f"\t{{ {a}, {b}, {c} }}," + " \\" for a, b, c in ge]
+    o += ["}", "", "/* TSC (XLPORT) physical ports start here, 4 per block (block %d + n) */" % XLPORT_BLK0,
+          "#define BCM_HR2_U0_XL_PHYS0\t%d" % XL_PHYS0, "#define BCM_HR2_U0_XL_NBLK\t%d" % ((max(i for i, x in enumerate(p2l) if x != -1) - XL_PHYS0) // 4 + 1),
+          "/* any TSC port above 1G (SDK port_speed_max > 1000: HiGig, or xe without speed_cap) */",
+          "#define BCM_HR2_U0_TSC_GT1G\t%d" % gt1g]
     o += ["", "/* logical ports in HiGig mode (ports.toml phy = higig) */", "#define BCM_HR2_U0_HG_PBMP\t0x%08x" % hg,
           "", "/* phys -> logical, unit 0 (OpenBCM p2l_mapping_24_2_2); index = physical port, -1 = unused */",
           "#define BCM_HR2_U0_P2L_N\t%d" % NPHYS,

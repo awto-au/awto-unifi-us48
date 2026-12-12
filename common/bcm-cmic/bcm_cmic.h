@@ -183,16 +183,32 @@ size_t bcm_hr2_u0_replay_entries(void);
  * hurricane2.c from the board config. Each returns the number of failed S-channel ops (0 = ok);
  * bcm_hr2_sdk_ops counts the ops issued (for the caller's totals).
  */
+struct bcm_hr2_gport {
+	u8 logical, blk, lane;		/* GE port: GPORT S-channel block, lane = low address byte of its per-port registers */
+};
 struct bcm_hr2_cfg {
 	const s8 *p2l;			/* physical -> logical port, -1 unused (SDK soc_hu2_get_port_mapping) */
 	unsigned int nphys;
 	u32 hg_pbmp;			/* logical ports in HiGig mode (SDK IS_HG_PORT) */
 	u16 xq_aging_ms[8];		/* SDK property mmu_xq_aging.cos<n>, 0 = aging off */
+	const struct bcm_hr2_gport *ge;	/* GE ports ascending (SDK IS_GE_PORT && !IS_XL_PORT) */
+	unsigned int nge;
+	unsigned int xl_phys0, nxl;	/* first TSC physical port, XLPORT blocks (4 physical ports each) */
+	bool tsc_gt1g;			/* any TSC port above 1G: SDK core clock 135 MHz */
+	u8 config_id;			/* SDK property bcm5615x_config (hu2_config_id) */
+	u32 blks;			/* GPORT/XLPORT S-channel blocks (BIT(blk)) A7/A8 write; the replay never wrote the others */
+	bool epc_link;			/* A8 writes EPC_LINK_BMAP_64 (the driver sets its own bits, replay dropped it) */
 };
 extern const struct bcm_hr2_cfg bcm_hr2_u0_cfg;
 extern unsigned int bcm_hr2_sdk_ops;
 /* A5: ING/EGR/MMU port number maps (soc_hu2_init_port_mapping). */
 int bcm_hr2_port_maps(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+/* A7: core PLL, GPORT EEE timers, MISCCONFIG metering clock (soc_hurricane2_misc_init up to the SDK-60041 EEE WAR). */
+int bcm_hr2_core_misc(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+/* A8: rest of soc_hurricane2_misc_init: aux hash, EGR_ENABLE, GPORT/XLPORT enable + mode, ING/EGR config, per-port EP defaults. */
+int bcm_hr2_port_enable(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+/* A9: _soc_hu2_tdm_init, CFAPCONFIG, MISCCONFIG skid, IP_TO_CMICM credit (soc_hurricane2_mmu_init before the per-port loop). */
+int bcm_hr2_tdm_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 /* A10: MMU thresholds, aging, CAM TM, port enable (soc_hurricane2_mmu_init after the TDM/MISCCONFIG part). */
 int bcm_hr2_mmu_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 /* Unit 1 (generated from the stock unit-1 trace): cold init = CMIC ring map/timeout/MIIM rate + the filtered write list. */

@@ -37,9 +37,12 @@ static void init_delay(u32 h)
 		mdelay(h & 0xffff);
 }
 
-enum { HOOK_A5, HOOK_A10 };	/* index in the marker = gen_bcm_hr2_init.py HOOKS */
+enum { HOOK_A5, HOOK_A7, HOOK_A8, HOOK_A9, HOOK_A10 };	/* index in the marker = gen_bcm_hr2_init.py HOOKS */
 static int (*const hr2_hooks[])(struct bcm_cmic_unit *, const struct bcm_hr2_cfg *) = {
 	[HOOK_A5] = bcm_hr2_port_maps,
+	[HOOK_A7] = bcm_hr2_core_misc,
+	[HOOK_A8] = bcm_hr2_port_enable,
+	[HOOK_A9] = bcm_hr2_tdm_init,
 	[HOOK_A10] = bcm_hr2_mmu_init,
 };
 

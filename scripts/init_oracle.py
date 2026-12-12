@@ -11,7 +11,7 @@ Usage: python3 scripts/init_oracle.py stock [--upto PHASE] [--dump FILE]
   Explained = line in --allow (default scripts/init_oracle_allow.txt: "<name-or-blkN:0xADDR glob> <reason>") or, with --explain-filter,
   dropped by the replay filter of gen_bcm_hr2_init.py (reimplemented here; also checks ours == the filtered-stock model exactly).
 - --upto: stock state as of the end of that phase. --phases: only keys whose last stock write is in those phases (ours-only keys stay).
-- Mock reads: preload > last written value > 0, DONE bits (ING_HW_RESET_CONTROL_2 / EGR_HW_RESET_CONTROL_1) always set, no read blocks.
+- Mock reads: preload (scripts/init_oracle_preload.txt + --preload) > last written value > regdb reset value (rst_lo/rst_hi, gen + per-port registers; build_ours writes them as "rst" lines) > 0, DONE bits (ING_HW_RESET_CONTROL_2 / EGR_HW_RESET_CONTROL_1) always set, no read blocks.
 - Inputs: tmp/*.log are found in this checkout or the main checkout (worktrees). Log: tmp/logs/init_oracle.log; table: tmp/logs/init_oracle_diff.tsv
 """
 import argparse
@@ -175,11 +175,33 @@ def final_state(ops, phases, upto=None, keep=None):
 PHASE_IDS = []
 
 
-def build_ours(src, entry, mask, preload):
+def reset_lines():
+    """Mock "rst <blk> <addr> <lo> [hi]" lines: regdb reset values of S-channel registers (port registers: ports 0..63, arrays: index x 0x100)."""
+    out = []
+    for ln in (ROOT / "regdb/hr2_regs.tsv").read_text().splitlines()[1:]:
+        f = ln.split("\t")
+        if f[3] not in ("gen", "port"):
+            continue
+        lo, hi = int(f[10], 16), int(f[11], 16)
+        if not lo and not hi:
+            continue
+        wide = int(f[9], 16) & 1
+        for blk in (int(x, 16) for x in f[6].split(",")):
+            for i in range(int(f[8])):
+                for p in range(64 if f[3] == "port" else 1):
+                    out.append(f"rst {blk} {int(f[7], 16) + i * 0x100 + p:x} {lo:x}" + (f" {hi:x}" if wide or hi else ""))
+    return out
+
+
+def build_ours(src, entry, mask, preload, defs=()):
     BUILD.mkdir(parents=True, exist_ok=True)
+    allpre = BUILD / "preload_all.txt"
+    allpre.write_text("\n".join(reset_lines()) + "\n" + (ROOT / "scripts/init_oracle_preload.txt").read_text() +
+                      (pathlib.Path(preload).read_text() if preload else ""))
+    preload = str(allpre)
     exe, rec = BUILD / "init_oracle_run", BUILD / "ours.rec"
     cmd = ["gcc", "-std=gnu11", "-O1", "-Wall", "-Wno-unused-function", f"-I{ROOT / 'tools/init_oracle_shim'}",
-           f"-I{ROOT / 'common/bcm-cmic'}", f"-DORACLE_ENTRY={entry}", "-o", str(exe), str(ROOT / "tools/init_oracle_mock.c")]
+           f"-I{ROOT / 'common/bcm-cmic'}", f"-DORACLE_ENTRY={entry}", *[f"-D{d}" for d in defs], "-o", str(exe), str(ROOT / "tools/init_oracle_mock.c")]
     cmd += [str(ROOT / s) if not pathlib.Path(s).is_absolute() else s for s in src]
     subprocess.run(cmd, check=True, cwd=ROOT)
     run = [str(exe), str(rec), f"{mask:x}"] + ([preload] if preload else [])

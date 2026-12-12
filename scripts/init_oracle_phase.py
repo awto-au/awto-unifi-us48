@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""init_oracle_phase: SDK hooks alone vs the stock ops of their phases, per op (not last-write-only) (#233).
+"""init_oracle_phase: SDK hooks alone vs the stock ops of their phases, op by op (#233).
 
-Usage: python3 scripts/init_oracle_phase.py [A5,A10]
-- Builds bcm_hr2_sdk_init.c with tools/init_oracle_hooks_entry.c (MISCCONFIG preloaded with the stock skid value), runs port maps + MMU init.
-- Compares the final value per key inside each phase with the stock ops of that phase (blk 5/6 excluded: dropped-write list); also ours-only keys.
-- Exit 0 only with no mismatch. Log: tmp/logs/init_oracle.log
+Usage: python3 scripts/init_oracle_phase.py [--full] [A5,A7,A8,A9,A10]
+- Per phase: builds the hook alone (tools/init_oracle_hooks_entry.c, mock with regdb reset values + PRELOAD below), compares
+  the op sequence (kind, block, address, data) and the final value per key with the stock ops of that phase.
+- Default = production config: only what the replay kept (filter of gen_bcm_hr2_init.py: no GPORT1/2, XLPORT, SER, EPC_LINK, late/zero tables).
+  --full = every GPORT/XLPORT block and EPC_LINK on, against all stock ops of the phase (A5: blk 5/6 stay out, XLPORT_MIB_RESET is not in C).
+- Exit 0 only with no mismatch and no ours-only keys. Log: tmp/logs/init_oracle.log
 """
 import pathlib
 import sys
@@ -13,28 +15,44 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import init_oracle as io  # noqa: E402
 from _cli import help_guard  # noqa: E402
 
-PRELOAD = "12 02025a00 1d6d\n"   # MISCCONFIG as written before A10 (SKIDMARKER = 3)
+# Register state left by the previous phase (hooks run alone here); other reads: regdb reset values + scripts/init_oracle_preload.txt.
+PRELOAD = {
+    "A5": "",
+    "A7": "",
+    "A8": "",
+    "A9": "12 02025a00 1d61\n",           # MISCCONFIG after A7 (METERING_CLK_EN)
+    "A10": "12 02025a00 1d6d\n",          # MISCCONFIG after A9 (SKIDMARKER = 3)
+}
 
 
 def main() -> int:
-    phases = (sys.argv[1] if len(sys.argv) > 1 else "A5,A10").split(",")
-    pre = io.BUILD / "hooks_preload.txt"
+    args = [a for a in sys.argv[1:] if a != "--full"]
+    full = "--full" in sys.argv
+    phases = (args[0] if args else "A5,A7,A8,A9,A10").split(",")
     io.BUILD.mkdir(parents=True, exist_ok=True)
-    pre.write_text(PRELOAD)
-    _seq, st, _info = io.build_ours(["tools/init_oracle_hooks_entry.c", "common/bcm-cmic/bcm_hr2_sdk_init.c"], "hooks_only", io.DEFAULT_MASK, str(pre))
     ops = io.load_stock()
     ph, _ids = io.assign_phases(ops, io.Namer())
+    drop = io.filter_reasons(ops)
     bad = 0
-    seen = set()
     for p in phases:
-        ex = {o.key: o.words for i, o in enumerate(ops) if ph[i] == p and o.blk not in (5, 6)}
-        seen |= set(ex)
+        pre = io.BUILD / f"hooks_preload_{p}.txt"
+        pre.write_text(PRELOAD[p])
+        seq, st, _info = io.build_ours(["tools/init_oracle_hooks_entry.c", "common/bcm-cmic/bcm_hr2_sdk_init.c"], f"hook_{p}", io.DEFAULT_MASK,
+                                       str(pre), ["ORACLE_FULL"] if full else [])
+        want = [(i, o) for i, o in enumerate(ops) if ph[i] == p and not (p == "A5" and o.blk in (5, 6)) and (full or not drop[i])]
+        ex = {o.key: o.words for _i, o in want}
         mm = [k for k in ex if st.get(k) != ex[k]]
-        io.say(f"{p}: {len(ex)} stock keys, {len(mm)} mismatches {mm[:3]}")
-        bad += len(mm)
-    extra = [k for k in st if k not in seen]
-    io.say(f"ours-only keys: {len(extra)} {extra[:3]}")
-    return 1 if bad + len(extra) else 0
+        extra = [k for k in st if k not in ex]
+        ours_seq = [(("R", "M")[op == 0x09], blk, addr, w) for op, blk, addr, w in seq]
+        stock_seq = [(o.kind, o.blk, o.addr, o.words) for _i, o in want]
+        order_ok = ours_seq == stock_seq
+        io.say(f"{p} ({'full' if full else 'replay-equivalent'}): {len(ex)} stock keys, {len(mm)} mismatches {mm[:3]}; ours-only keys {len(extra)} {extra[:3]}; "
+               f"ops ours {len(ours_seq)} / stock {len(stock_seq)}, op sequence {'equal' if order_ok else 'DIFFERS'}")
+        if not order_ok:
+            first = next((n for n, (a, b) in enumerate(zip(ours_seq, stock_seq)) if a != b), min(len(ours_seq), len(stock_seq)))
+            io.say(f"  first difference at op {first}: ours {ours_seq[first:first + 1]} stock {stock_seq[first:first + 1]}")
+        bad += len(mm) + len(extra)
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":
