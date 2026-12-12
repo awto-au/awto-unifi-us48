@@ -745,6 +745,45 @@ void us48_xe_port_enable(struct us48_port *p)
 	port_enable(p);
 }
 
+#define EGR_PORT_CREDIT_RESET(phys)	(0x340c0000 + (phys))
+#define XLPORT_ENABLE			0x02020b00
+
+/*
+ * xe link change, stock bcm_port_update (driver-internals 13.4). Down: enable_set(0) = XLMAC_CTRL 0x1041 (SOFT_RESET, RX off).
+ * Up: EP credit reset while the MAC is still in SOFT_RESET (a pulse under a live MAC stalls TX for good, #201),
+ * TXFIFO_CTRL 7 -> 4, XLMAC_CTRL 0x1003, RX LSS clear pulse (#171).
+ */
+void us48_xe_mac_link(struct us48_port *p, bool up)
+{
+	struct us48_cmic *u = p->u;
+	u32 a = p->cfg->lane, ph = p->cfg->phys, v[2] = { 0x1041, 0 }, en = 0;
+	int ret = sbus(u, 0x0d, BLK_XLPORT, 0x60000 | a, v, 2);
+
+	if (up) {	/* lane out of XLPORT_ENABLE around the credit reset, as hg_mac: port-side credits restart with the EP's */
+		ret = ret ?: sbus(u, 0x0b, BLK_XLPORT, XLPORT_ENABLE, &en, 1);
+		v[0] = en & ~BIT(a);
+		ret = ret ?: sbus(u, 0x0d, BLK_XLPORT, XLPORT_ENABLE, v, 1);
+		v[0] = 1;
+		ret = ret ?: sbus(u, 0x09, BLK_EPIPE, EGR_PORT_CREDIT_RESET(ph), v, 1);
+		v[0] = 7;
+		ret = ret ?: sbus(u, 0x0d, BLK_XLPORT, 0x20300 | a, v, 1);
+		v[0] = 0;
+		ret = ret ?: sbus(u, 0x09, BLK_EPIPE, EGR_PORT_CREDIT_RESET(ph), v, 1);
+		v[0] = 4;
+		ret = ret ?: sbus(u, 0x0d, BLK_XLPORT, 0x20300 | a, v, 1);
+		v[0] = en | BIT(a);
+		ret = ret ?: sbus(u, 0x0d, BLK_XLPORT, XLPORT_ENABLE, v, 1);
+		v[0] = 0x1003; v[1] = 0;
+		ret = ret ?: sbus(u, 0x0d, BLK_XLPORT, 0x60000 | a, v, 2);
+		v[0] = 7;
+		ret = ret ?: sbus(u, 0x0d, BLK_XLPORT, 0x60c00 | a, v, 2);
+		v[0] = 0;
+		ret = ret ?: sbus(u, 0x0d, BLK_XLPORT, 0x60c00 | a, v, 2);
+	}
+	if (ret)
+		netdev_err(p->ndev, "MAC link %s sequence failed: %d\n", up ? "up" : "down", ret);
+}
+
 /*
  * Private VLAN (id = front number) with only the CPU and this port: VLAN 1 also holds the HiGig links
  * to unit 0, and two ports in one VLAN would be bridged by the chip. Flood pointers, STG and profile are

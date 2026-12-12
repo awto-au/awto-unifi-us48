@@ -396,6 +396,7 @@ void us48_pwr_xe_start(struct us48_cmic *u);
 void us48_pwr_xe_stop(struct us48_cmic *u);
 int us48_pwr_xe_up(struct us48_cmic *u);
 void us48_xe_port_enable(struct us48_port *p);
+void us48_xe_mac_link(struct us48_port *p, bool up);
 /* SFP cage presence from the sfp node's mod-def0 GPIO (read only): 1 present, 0 empty, < 0 unknown. */
 int us48_xe_cage_present(struct us48_port *p);
 /* Port LEDs (us48_cmic_led.c, docs/leds.md): module init/exit, per unit after register_netdev / before unregister. */

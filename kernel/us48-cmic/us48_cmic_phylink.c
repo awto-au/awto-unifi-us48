@@ -163,18 +163,20 @@ static struct phylink_pcs *xe_select_pcs(struct phylink_config *c, phy_interface
 	return &cfg_port(c)->pcs;
 }
 
-/* MAC was enabled once at probe (port_enable, 1G: XLMAC_MODE set by us48_tsc_init); link changes need no MAC writes. */
+/* MAC set up at probe (port_enable, 1G: XLMAC_MODE by us48_tsc_init); link changes run the stock MAC sequence (#171). */
 static void xe_mac_config(struct phylink_config *c, unsigned int mode, const struct phylink_link_state *st)
 {
 }
 
 static void xe_mac_link_down(struct phylink_config *c, unsigned int mode, phy_interface_t iface)
 {
+	us48_xe_mac_link(cfg_port(c), false);
 }
 
 static void xe_mac_link_up(struct phylink_config *c, struct phy_device *phy, unsigned int mode, phy_interface_t iface,
 			   int speed, int duplex, bool tx_pause, bool rx_pause)
 {
+	us48_xe_mac_link(cfg_port(c), true);
 }
 
 static const struct phylink_mac_ops xe_mac_ops = {
