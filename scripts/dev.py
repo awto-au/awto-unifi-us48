@@ -804,7 +804,7 @@ def _tftp_server(board_ip: str = U2_IP):
 
     Yields (host_ip, port). Use for every TFTP transfer: no fixed port, no server left running.
     """
-    host = _host_ip_for(board_ip)
+    host = os.environ.get("US48_TFTP_HOST") or _host_ip_for(board_ip)  # override: a static host route can point at an interface that is not cabled to the board
     if not host:
         raise RuntimeError(f"no route to {board_ip}: cannot pick a host address for TFTP")
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as t:
