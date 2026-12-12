@@ -2,7 +2,7 @@
 """xunit_static_fdb_test: a user static FDB entry on a unit 1 port is also in unit 0's L2X, as a HiGig destination (#202).
 
 Usage: scripts/xunit_static_fdb_test.py [--n 50]
-- Path as xunit_throughput.py: hA (netns, ge8, unit 0) -> ge17 -brx-> ge41 (unit 1) -> ge32 = hB (netns, no IP, IPv6 off:
+- Path as xunit_throughput.py: hA (netns, ge16, unit 0) -> ge17 -brx-> ge41 (unit 1) -> ge40 = hB (netns, no IP, IPv6 off:
   hB never sends, so no unit learns its MAC).
 - Phase 1, no static: N pings from hA to hB's MAC (static neighbour in hA) are unknown unicast: unit 0 floods them, the
   CPU copy shows on ge17 (ethtool cpu_rx_packets).
@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _cli import help_guard  # noqa: E402
 import switchdev_test as sdt  # noqa: E402
 import xunit_throughput as xt  # noqa: E402
+L0, L1 = xt.L0, xt.L1
 
 ROOT = Path(__file__).resolve().parent.parent
 xt.LOG = ROOT / "tmp/logs/xunit_static_fdb_test.log"
@@ -57,7 +58,7 @@ def setup() -> str:
 
 
 def counts() -> tuple[int, int]:
-    """(ge17 CPU-path rx, hB wire rx = ge32 HW MIB rx in hB's netns)."""
+    """(ge17 CPU-path rx, hB wire rx = ge40 HW MIB rx in hB's netns)."""
     out = xt.sh(f"ethtool -S {xt.PA} | awk '/ cpu_rx_packets:/{{print $2}}'; "
                 f"{xt.NS['B']} cat /proc/net/dev | awk '/ {xt.B}:/{{print $3}}'").split()
     return int(out[0]), int(out[1])
@@ -71,7 +72,7 @@ def phase(name: str, n: int) -> tuple[int, int]:
     time.sleep(STATS_S)
     c1 = counts()
     d = (c1[0] - c0[0], c1[1] - c0[1])
-    log(f"{name}: {n} pings hA -> hB MAC: ge17 CPU rx +{d[0]}, hB wire rx +{d[1]}")
+    log(f"{name}: {n} pings hA -> hB MAC: {L0.o} CPU rx +{d[0]}, hB wire rx +{d[1]}")
     return d
 
 
@@ -110,7 +111,7 @@ def main() -> int:
         check("static del: gone from both units", e == [None, None], str(e))
         xt.sh(f"bridge fdb add {mac} dev {xt.PB} master static; brctl delif {xt.BR} {xt.PB}")
         e = [b.l2_lookup(vid, mac, u) for u in (0, 1)]
-        check("static, then ge41 leaves brx: gone from both units (peer_flush all)", e == [None, None], str(e))
+        check(f"static, then {L1.o} leaves brx: gone from both units (peer_flush all)", e == [None, None], str(e))
     except Exception as ex:  # noqa: BLE001
         log(f"FAIL: {ex}")
         fails += 1

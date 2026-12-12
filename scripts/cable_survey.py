@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """cable_survey: bring every front port up at once, read link/speed/module/neighbour hints, put the ports back.
 
-Usage: scripts/cable_survey.py [--apply] [--keep ge8,ge17]
+Usage: scripts/cable_survey.py [--apply] [--keep ge16,ge17]
 - Dry run unless --apply. ge1 and xe49 (management paths) are never touched. Ports that were up before stay up.
 - Every port is in its own private ASIC VLAN (docs/switchdev.md), so no frames cross between ports; no bridge, no IPv4.
 - Steps: snapshot admin state -> `ip link set up` on all other ports -> poll carrier until every port settled or

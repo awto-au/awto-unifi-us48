@@ -3,16 +3,16 @@
 
 Usage: route_nat_fw_test.py <setup|route|nat|fw|flowtable|teardown|all> [--apply] [--no-v6] [--mib N]
 - Dry-run by default: prints the board commands, runs none. --apply = ssh to the board (root@192.168.25.207, as scripts/lx.py).
-- Topology (loop cables front 8-17 on unit 0, front 32-41 on unit 1; ge1 = management is never named in a write command):
-    host A (netns, ge8 10.48.10.2/24 gw .1) -- cable -- ge17 10.48.10.1 | router (root ns, forwarding) | ge41 10.48.20.1 -- cable -- ge32 host B (netns, 10.48.20.2/24 gw .1)
+- Topology (loop cables front 16-17 on unit 0, front 40-41 on unit 1; ge1 = management is never named in a write command):
+    host A (netns, ge16 10.48.10.2/24 gw .1) -- cable -- ge17 10.48.10.1 | router (root ns, forwarding) | ge41 10.48.20.1 -- cable -- ge40 host B (netns, 10.48.20.2/24 gw .1)
   v6: 2001:db8:48:10::/64 and 2001:db8:48:20::/64 (::1 router, ::2 hosts). No bridge anywhere; no switch-table writes.
 - setup: snapshot (admin state, addresses, ipv6 disable, forwarding sysctls, nft ruleset) into /tmp/rnf/snapshot on the board,
-  modprobe the netfilter modules, two namespace holders (busybox unshare -n), move ge8/ge32 in, addresses, routes, forwarding.
+  modprobe the netfilter modules, two namespace holders (busybox unshare -n), move ge16/ge40 in, addresses, routes, forwarding.
 - route: ping both ways (v4, v6), 10 MiB TCP A->B and B->A with MB/s, packet counts per port (/proc/net/dev of each namespace).
 - nat: nft masquerade on ge41 for 10.48.10.0/24; B must see the router (10.48.20.1), conntrack shows the SNAT tuple, 10 MiB both ways.
 - fw: stateless drop of TCP 5001 A->B with ping/5002 allowed, counters prove drops and passes; then a stateful forward policy drop.
 - flowtable: 10 MiB both ways for route and NAT, without and with the nftables software flowtable (flow add @ft), ratio per case.
-- teardown: ge8/ge32 back to the root ns, holders killed, our nft tables deleted (ruleset flushed if it was empty before), forwarding
+- teardown: ge16/ge40 back to the root ns, holders killed, our nft tables deleted (ruleset flushed if it was empty before), forwarding
   and port state restored from the snapshot. Every test command also restores on error (try/finally); `all` ends with teardown.
 - Time limits (ssh calls): 15 s per command; TCP transfers 30 s = 10 MiB at 0.35 MB/s (expected 5-20 MB/s on the A9, 1.25x of a 24 s
   worst case); expiry = the step fails, logged with the command and elapsed time, then restore runs. Waits poll, no sleeps.
@@ -44,6 +44,7 @@ STATE = "/tmp/rnf"
 MODULES = ["nf_conntrack", "nf_nat", "nf_tables", "nft_ct", "nft_chain_nat", "nft_nat", "nft_masq", "nft_limit", "nft_log",
            "nft_reject", "nft_reject_inet", "nf_flow_table", "nf_flow_table_inet", "nft_flow_offload"]
 _DB = hwdb.lite()
+L0, L1 = _DB.loops()   # loop cable netdev names (.g GPHY end, .o octal end)
 (_, _g0, _o0), (_, _g1, _o1) = _DB.loop_pairs()  # loop cables (ports.toml): host ends A, B; router ends R1, R2
 PORTS = {"A": _DB.netdev(_g0), "R1": _DB.netdev(_o0), "R2": _DB.netdev(_o1), "B": _DB.netdev(_g1)}
 NET = {"A": ("10.48.10.2", "2001:db8:48:10::2"), "R1": ("10.48.10.1", "2001:db8:48:10::1"),
@@ -128,22 +129,22 @@ def snapshot_ports(ctx: Ctx) -> str:
 
 
 def wait_link(ctx: Ctx) -> None:
-    """Poll carrier on the router ports (the cable peers ge8/ge32 share it). Limit as copper_check.py LINK_LIMIT_S."""
+    """Poll carrier on the router ports (the cable peers ge16/ge40 share it). Limit as copper_check.py LINK_LIMIT_S."""
     t0 = time.monotonic()
     while ctx.apply:
-        out = ctx.sh("cat /sys/class/net/ge17/carrier /sys/class/net/ge41/carrier", check=False, quiet=True).split()
+        out = ctx.sh(f"cat /sys/class/net/{L0.o}/carrier /sys/class/net/{L1.o}/carrier", check=False, quiet=True).split()
         el = time.monotonic() - t0
         if out == ["1", "1"]:
-            ctx.log(f"carrier ge17+ge41 after {el:.1f} s")
+            ctx.log(f"carrier {L0.o}+{L1.o} after {el:.1f} s")
             return
         if el > LINK_S:
-            raise Fail(f"no carrier on ge17/ge41 after {el:.1f} s (limit {LINK_S} s): {out}")
+            raise Fail(f"no carrier on {L0.o}/{L1.o} after {el:.1f} s (limit {LINK_S} s): {out}")
 
 
 def wait_dad(ctx: Ctx) -> None:
     """Poll until no test address is tentative. DAD: <= 1 s random delay + 1 probe x RetransTimer 1 s (RFC 4862/4861) = 2 s; 1.25x."""
-    cmd = "; ".join([ns("A", "ip -6 addr show dev ge8"), ns("B", "ip -6 addr show dev ge32"),
-                     "ip -6 addr show dev ge17", "ip -6 addr show dev ge41"])
+    cmd = "; ".join([ns("A", f"ip -6 addr show dev {L0.g}"), ns("B", f"ip -6 addr show dev {L1.g}"),
+                     f"ip -6 addr show dev {L0.o}", f"ip -6 addr show dev {L1.o}"])
     t0 = time.monotonic()
     while ctx.apply:
         out = ctx.sh(cmd, quiet=True)
@@ -202,7 +203,7 @@ def setup(ctx: Ctx) -> None:
         if ctx.v6:
             wait_dad(ctx)
         if ctx.apply:
-            ctx.sh(ns("A", "ip link show ge8") + "; " + ns("B", "ip link show ge32"))
+            ctx.sh(ns("A", f"ip link show {L0.g}") + "; " + ns("B", f"ip link show {L1.g}"))
         ctx.log("setup done")
     except BaseException:
         ctx.log("setup failed: restoring")
@@ -252,7 +253,7 @@ def transfer(ctx: Ctx, src: str, dst: str, port: int, label: str) -> float:
     listen = f"sh -c 'nc -l -p {port} | dd of=/dev/null bs=64k count={n} iflag=fullblock'"
     ctx.sh(f"{ns(dst, listen)} > {rx} 2>&1 </dev/null & true", quiet=True)
     # around the transfer: uptime, cpu line of /proc/stat, router port counters (/proc/1/net = root namespace)
-    probe = "cut -d\" \" -f1 /proc/uptime; head -n 1 /proc/stat; grep -E \"ge17:|ge41:\" /proc/1/net/dev"
+    probe = f"cut -d\" \" -f1 /proc/uptime; head -n 1 /proc/stat; grep -E \"{L0.o}:|{L1.o}:\" /proc/1/net/dev"
     send = (f"sh -c 'echo P0; {probe}; dd if=/dev/zero bs=64k count={n} 2>/dev/null | nc {dst_ip} {port}; "
             f"echo P1; {probe}'")
     thermal(ctx, f"before {label} {src}->{dst}")
@@ -354,10 +355,10 @@ def route(ctx: Ctx) -> None:
 
 
 def nat(ctx: Ctx) -> None:
-    ctx.log("nat test: masquerade on ge41 for 10.48.10.0/24")
+    ctx.log(f"nat test: masquerade on {L1.o} for 10.48.10.0/24")
     try:
         nft(ctx, "table ip rnf_nat {\n chain post { type nat hook postrouting priority srcnat; policy accept;\n"
-                 "  oifname \"ge41\" ip saddr 10.48.10.0/24 counter masquerade\n }\n}")  # masquerade takes options: '}' on its own line
+                 f"  oifname \"{L1.o}\" ip saddr 10.48.10.0/24 counter masquerade\n }}\n}}")  # masquerade takes options: '}' on its own line
         # hold one A->B connection open so B's socket table shows the peer address it sees
         # stdin = a never-written fifo: an EOF on stdin would half-close the connection
         ctx.sh(f"mkfifo {STATE}/holdN; " + ns("B", f"sh -c 'nc -l -p 5004 <> {STATE}/holdN > /dev/null 2>&1 &'") + "; true", quiet=True)
@@ -395,16 +396,16 @@ def attempt(ctx: Ctx, src: str, dst: str, port: int) -> bool:
 def fw(ctx: Ctx) -> None:
     ctx.log("fw test, part 1: stateless")
     try:
-        nft(ctx, """table inet rnf_fw {
- counter c_icmp { }
- counter c_drop { }
- counter c_pass { }
- chain rnf_fwd { type filter hook forward priority filter; policy accept;
-  meta l4proto { icmp, ipv6-icmp } counter name c_icmp accept
-  iifname "ge17" oifname "ge41" tcp dport 5001 counter name c_drop drop
+        nft(ctx, f"""table inet rnf_fw {{
+ counter c_icmp {{ }}
+ counter c_drop {{ }}
+ counter c_pass {{ }}
+ chain rnf_fwd {{ type filter hook forward priority filter; policy accept;
+  meta l4proto {{ icmp, ipv6-icmp }} counter name c_icmp accept
+  iifname "{L0.o}" oifname "{L1.o}" tcp dport 5001 counter name c_drop drop
   tcp dport 5002 counter name c_pass accept
- }
-}""")
+ }}
+}}""")
         pings(ctx, "fw")
         icmp = counter_val(ctx, "rnf_fw", "c_icmp")
         ctx.check("fw: ping passes and is counted", icmp >= 6 if ctx.apply else True, f"c_icmp {icmp}")
@@ -416,19 +417,19 @@ def fw(ctx: Ctx) -> None:
         ctx.check("fw: TCP 5002 A->B passes", ok and passes >= 1 if ctx.apply else True, f"connected={ok}, c_pass {passes}")
         del_tables(ctx)
         ctx.log("fw test, part 2: stateful (policy drop, established/related accepted, new only A->B tcp 5002 + ping)")
-        nft(ctx, """table inet rnf_fw {
- counter c_est { }
- counter c_new_ok { }
- counter c_drop_rev { }
- counter c_invalid { }
- chain rnf_fwd { type filter hook forward priority filter; policy drop;
+        nft(ctx, f"""table inet rnf_fw {{
+ counter c_est {{ }}
+ counter c_new_ok {{ }}
+ counter c_drop_rev {{ }}
+ counter c_invalid {{ }}
+ chain rnf_fwd {{ type filter hook forward priority filter; policy drop;
   ct state invalid counter name c_invalid drop
   ct state established,related counter name c_est accept
-  iifname "ge17" oifname "ge41" ct state new tcp dport 5002 counter name c_new_ok accept
-  iifname "ge17" oifname "ge41" ct state new meta l4proto { icmp, ipv6-icmp } counter name c_new_ok accept
-  iifname "ge41" oifname "ge17" ct state new counter name c_drop_rev drop
- }
-}""")
+  iifname "{L0.o}" oifname "{L1.o}" ct state new tcp dport 5002 counter name c_new_ok accept
+  iifname "{L0.o}" oifname "{L1.o}" ct state new meta l4proto {{ icmp, ipv6-icmp }} counter name c_new_ok accept
+  iifname "{L1.o}" oifname "{L0.o}" ct state new counter name c_drop_rev drop
+ }}
+}}""")
         ok = attempt(ctx, "A", "B", 5002)
         ctx.check("fw stateful: A->B new TCP 5002 accepted (replies ride on ct established)", ok if ctx.apply else True,
                   f"c_new_ok {counter_val(ctx, 'rnf_fw', 'c_new_ok')}, c_est {counter_val(ctx, 'rnf_fw', 'c_est')}")
@@ -445,14 +446,14 @@ def fw(ctx: Ctx) -> None:
         del_tables(ctx)
 
 
-FT = """table inet rnf_ft {
- flowtable ft { hook ingress priority 0; devices = { ge17, ge41 }; }
- chain rnf_fwd { type filter hook forward priority filter; policy accept;
-  meta l4proto { tcp, udp } flow add @ft
- }
-}"""
+FT = f"""table inet rnf_ft {{
+ flowtable ft {{ hook ingress priority 0; devices = {{ {L0.o}, {L1.o} }}; }}
+ chain rnf_fwd {{ type filter hook forward priority filter; policy accept;
+  meta l4proto {{ tcp, udp }} flow add @ft
+ }}
+}}"""
 NAT = ("table ip rnf_nat {\n chain post { type nat hook postrouting priority srcnat; policy accept;\n"
-       "  oifname \"ge41\" ip saddr 10.48.10.0/24 masquerade\n }\n}")
+       f"  oifname \"{L1.o}\" ip saddr 10.48.10.0/24 masquerade\n }}\n}}")
 
 
 def flowtable(ctx: Ctx) -> None:
@@ -505,7 +506,7 @@ def teardown(ctx: Ctx) -> None:
         step(f"test -e {STATE}/{which}.pid && nsenter -t $(cat {STATE}/{which}.pid) -n sh -c 'ip link set {p} down; ip addr flush dev {p}; "
              f"ip link set {p} netns 1'; true")
     for _ in range(10):  # poll: the move is synchronous, the check is the proof
-        have = ctx.sh("ls /sys/class/net | grep -c '^ge8$\\|^ge32$'", check=False, quiet=True) if ctx.apply else "2"
+        have = ctx.sh(f"ls /sys/class/net | grep -c '^{L0.g}$\\|^{L1.g}$'", check=False, quiet=True) if ctx.apply else "2"
         if have.strip() == "2":
             break
     for which in ("A", "B"):
@@ -534,7 +535,7 @@ def teardown(ctx: Ctx) -> None:
         diff = sorted(set(snap_norm(snap)) ^ set(snap_norm(now)))
         left = ctx.sh("ls /sys/class/net | grep -cE '^ge(8|32)$'; ps | grep -cE '[r]ead x <> /tmp/rnf|[n]c (-l -p|10\\.48)'; "
                       "nft list tables | grep -c rnf_; ls -d /tmp/rnf 2>/dev/null | wc -l; true", check=False, quiet=True).split()
-        ctx.log(f"after teardown: state diff vs snapshot {diff or 'none'}; ge8+ge32 in root ns {left[0:1]}, "
+        ctx.log(f"after teardown: state diff vs snapshot {diff or 'none'}; {L0.g}+{L1.g} in root ns {left[0:1]}, "
                 f"holders/listeners {left[1:2]}, rnf tables {left[2:3]}, state dir {left[3:4]}")
         if diff:
             errs.append(f"state differs from the snapshot: {diff}")

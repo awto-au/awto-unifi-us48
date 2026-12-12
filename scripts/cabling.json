@@ -1,6 +1,6 @@
 {
   "_doc": "Current bench cabling of the US-48. Edit when a cable moves; docs/port-map.md describes the fixed port map only. Ports by panel label + stock front number. 'link' = what was seen at 'updated', not a standing guarantee.",
-  "updated": "2026-12-11",
+  "updated": "2026-12-12",
   "ports": [
     {
       "label": "RJ45 1",
@@ -10,32 +10,32 @@
       "link": "management (ge1, 192.168.25.207) 1G up 2026-12-11; was sw2 lan4 (GLC-T, rx 0, awto-tl-st1008f#227)"
     },
     {
-      "label": "RJ45 8",
-      "front": 8,
+      "label": "RJ45 16",
+      "front": 16,
       "module": null,
       "far_end": "RJ45 17 (loop patch cable, same chip unit 0)",
-      "link": "1G both ends after ip link set up (#123)"
+      "link": "cable moved from front 8, link not yet verified"
     },
     {
       "label": "RJ45 17",
       "front": 17,
       "module": null,
-      "far_end": "RJ45 8 (loop patch cable)",
-      "link": "1G both ends after ip link set up (#123)"
+      "far_end": "RJ45 16 (loop patch cable)",
+      "link": "link not yet verified after move"
     },
     {
-      "label": "RJ45 32",
-      "front": 32,
+      "label": "RJ45 40",
+      "front": 40,
       "module": null,
       "far_end": "RJ45 41 (loop patch cable, same chip unit 1)",
-      "link": "1G both ends after ip link set up (#123)"
+      "link": "cable moved from front 32, link not yet verified"
     },
     {
       "label": "RJ45 41",
       "front": 41,
       "module": null,
-      "far_end": "RJ45 32 (loop patch cable)",
-      "link": "1G both ends after ip link set up (#123)"
+      "far_end": "RJ45 40 (loop patch cable)",
+      "link": "link not yet verified after move"
     },
     {
       "label": "SFP+ 1",

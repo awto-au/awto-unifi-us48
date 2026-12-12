@@ -7,13 +7,13 @@
 
 ```
 host A (netns)               router (root ns)                 host B (netns)
-ge8 10.48.10.2/24  --cable-- ge17 10.48.10.1/24 | ge41 10.48.20.1/24 --cable-- ge32 10.48.20.2/24
+ge16 10.48.10.2/24  --cable-- ge17 10.48.10.1/24 | ge41 10.48.20.1/24 --cable-- ge40 10.48.20.2/24
 gw 10.48.10.1                forwarding v4+v6                gw 10.48.20.1
 v6: 2001:db8:48:10::/64 and 2001:db8:48:20::/64 (::1 router, ::2 hosts)
 ```
 
 - Cables: the loop cables, see "Fixed cabling" in [port-map.md](port-map.md); link state in `scripts/cabling.json`.
-- The copper ports stay in their private CPU VLANs: every packet goes to the CPU and back out (one A->B packet = 4 CPU-port DMA transfers: ge8 tx, ge17 rx, ge41 tx, ge32 rx; hosts A and B are on the same CPU).
+- The copper ports stay in their private CPU VLANs: every packet goes to the CPU and back out (one A->B packet = 4 CPU-port DMA transfers: ge16 tx, ge17 rx, ge41 tx, ge40 rx; hosts A and B are on the same CPU).
 - ge1 (management, 192.168.25.207) is never named in a write command (`Ctx.sh` refuses it). No bridge, no switch-table writes.
 - Forwarding is set per router port only (`conf/ge17|ge41/forwarding`, v6 `force_forwarding`); `ip_forward`, `conf/all/*` and every other port stay as they are.
 
@@ -25,7 +25,7 @@ v6: 2001:db8:48:10::/64 and 2001:db8:48:20::/64 (::1 router, ::2 hosts)
 - busybox gaps: `ip` has no `nodad` and no `neigh add` (setup polls carrier, then DAD until no address is tentative); `nc -l` listens dual-stack (peer check reads `tcp6`, v4-mapped).
 - nft: `fwd` is a keyword (chain `rnf_fwd`); `masquerade` takes options, so `}` goes on its own line.
 - Per transfer: temps before/after (stop die >= 108 C, LM75 >= 78 C), `/proc/stat` CPU busy + softirq, router rx pps (ge17+ge41, `/proc/1/net/dev`).
-- Teardown verifies: snapshot state equal (link-local addresses ignored), ge8/ge32 in the root ns, no holders/listeners, no `rnf_` tables, no `/tmp/rnf`.
+- Teardown verifies: snapshot state equal (link-local addresses ignored), ge16/ge40 in the root ns, no holders/listeners, no `rnf_` tables, no `/tmp/rnf`.
 - IPv6 on both cables passes since the unknown-multicast CPU block was cleared per port (#127, driver-internals 14.5); `--no-v6` is only a skip switch.
 - Modules (`modprobe`, `modules.dep` from host `depmod`, built by `build_mainline.py`): nf_conntrack, nf_nat, nf_tables, nft_ct, nft_chain_nat, nft_nat, nft_masq, nft_limit, nft_log, nft_reject(_inet), nf_flow_table(_inet), nft_flow_offload. They stay loaded after teardown until reboot.
 - TCP test: `dd` 10 MiB through busybox `nc` between the namespaces, receiver counts bytes (must be exactly N MiB), MB/s from `/proc/uptime` (10 ms resolution).

@@ -7,7 +7,7 @@ Collisions exist: 0x1c000000 is also the L2X S-channel table id (kernel/us48-cmi
 Usage: python3 scripts/hwdb_lint.py [--all] [--by-file]   (--all also lists literals with no hwdb entry)
 Base check (always runs): literal CMIC/IPROC bases (hwdb cmic0, cmic1, cmic1_uboot, iproc_axi) in scripts/ and kernel/
 outside scripts/hwdb_lint_allow.txt (`path<TAB>0xBASE<TAB>reason`, one row per file+base) fail with exit 1; stale rows are reported.
-Port check (also fails, same allowlist, rows `path<TAB>token<TAB>reason`): quoted loop-cable netdevs (ge8 ge17 ge32 ge41), sw1 peers
+Port check (also fails, same allowlist, rows `path<TAB>token<TAB>reason`): quoted loop-cable netdevs (loop_pairs), sw1 peers
 (lan3 lan6 lan7), the management netdev and front MACs 02:75:73:34:38:01..34 in scripts/*.py; use hwdb.lite() instead.
 Log: tmp/logs/hwdb_lint.log. Exit 0 for the report, 1 on a new base or port literal.
 """

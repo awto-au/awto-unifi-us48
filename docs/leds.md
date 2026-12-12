@@ -156,7 +156,7 @@ Preconditions: image with `us48_boardio` + `us48_fan` from this branch. PoE stay
 `scripts/led_test.py` (dry-run default; `--apply`, `--interactive` for Dan's eyes). Done 2026-11-19 (8c0391a): LEDUP runs on both units, chain format, copper colours, cages on slots 24/25, button, white LED. Open:
 
 1. `regs`: CTRL delays 6/5 and REMAP = SDK on both units (read only).
-2. `links`: idle linked port steady green; ~4.5 Hz blink only with traffic (8<->17, 32<->41, SFP+ 1).
+2. `links`: idle linked port steady green; ~4.5 Hz blink only with traffic (16<->17, 40<->41, SFP+ 1).
 3. `cages --interactive`: 10 / 01 / 11 per cage; SFP+ "01" colour and the SFP+ 1 panic conflict.
 4. `patterns`, `latch`: colours as listed above.
 5. `reload --interactive`: state `hw` after `mod_reload.py us48_cmic`.

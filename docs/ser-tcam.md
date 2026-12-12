@@ -36,7 +36,7 @@ Stock enables the SER (soft-error) engine for 7 IPIPE TCAM ranges at init. We re
 
 ## Board plan (module reload only)
 
-- Admin down the loop-cable ports ge8 / ge17 / ge32 / ge41 first; never rebuild br0 with them up.
+- Admin down the loop-cable ports ge16 / ge17 / ge40 / ge41 first; never rebuild br0 with them up.
 - Copy `us48_cmic.ko`, reload with `ser_tcam=1` (cold init runs on every load). Check: dmesg "SER TCAM engine on" per unit, no "setup failed", `cat /sys/module/us48_cmic/parameters/ser_tcam_stats` zero after 60 s idle, BPDU trap and CPU_COS_MAP still work (one STP / LLDP frame to CPU), scoped board test only.
 - Risk of a bad setup: false errors, or the engine altering TCAM protection bits so entries fail (CPU_COS_MAP, `L2_USER_ENTRY` BPDU trap stop matching). Detect by CPU-bound frames missing after load.
 - Rollback: reload with `ser_tcam=0` (cold init resets the chip); `ser_tcam=0` warns if `SER_RANGE_ENABLE` is still non-zero.

@@ -2,7 +2,7 @@
 """xunit_throughput: TCP rate + CPU load across the two switch units through a bridge (#57 stage 2, #200, #201).
 
 Usage: scripts/xunit_throughput.py [--mb 20] [--runs 3]
-- Path: netns hA on ge8 (unit 0) -> loop cable -> ge17 (unit 0) -> bridge brx -> ge41 (unit 1) -> loop cable -> ge32 in
+- Path: netns hA on ge16 (unit 0) -> loop cable -> ge17 (unit 0) -> bridge brx -> ge41 (unit 1) -> loop cable -> ge40 in
   netns hB (unit 1). brx (STP off) is made for the run with only ge17/ge41: no loop. Needs both loop cables (hwdb ports.toml).
 - Per run: Mb/s, CPU busy % (/proc/stat over the transfer), DMA irq deltas, ge17/ge41 CPU-path rx/tx deltas
   (ethtool -S cpu_*; /proc/net/dev is the HW MIB since #220). CPU path: every frame; HiGig offload: ~0.
@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 LOG = ROOT / "tmp/logs/xunit_throughput.log"
 LOCK = ROOT / "tmp/board-busy-mgmt"
 _DB = hwdb.lite()
+L0, L1 = _DB.loops()   # loop cable netdev names (.g GPHY end, .o octal end)
 _LP = _DB.loop_pairs()  # loop cables (hwdb/board/ports.toml): unit 0, unit 1
 A, PA, B, PB = (_DB.netdev(f) for f in (_LP[0][1], _LP[0][2], _LP[1][1], _LP[1][2]))
 ST = "/tmp/xut"

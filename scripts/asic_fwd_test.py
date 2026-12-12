@@ -8,11 +8,11 @@ Usage: asic_fwd_test.py survey
        asic_fwd_test.py restore [--apply]
 - survey: read-only HiGig readiness (XLPORT/XLMAC, trunk, stacking regs). Exit 0 = both chips ready, 2 = not.
 - setup: stacking as stock (docs/driver-internals.md 15.2/15.4) + test VLAN 200 = {ge17, HiGig 28/29} on unit 0 and
-  {HiGig 28/29, ge41} on unit 1, untagged on ge17/ge41, HiGig tagged. ge8/ge32 stay in their private VLANs (loop rule,
+  {HiGig 28/29, ge41} on unit 1, untagged on ge17/ge41, HiGig tagged. ge16/ge40 stay in their private VLANs (loop rule,
   docs/switch-model.md stage 3); never ge1, never the CPU port. --learn: CML 8 (hardware learn + forward) on ge17/ge41.
   Dry-run prints every write (value before -> after, source); --apply writes and records the restore list
   (tmp/fwd_test/restore.json, one entry per write, saved before the next write).
-- send: fwd = unit 0 CPU -> ge8 -> cable -> ge17 -> HiGig -> ge41 -> cable -> ge32 -> unit 1 CPU; rev = the opposite.
+- send: fwd = unit 0 CPU -> ge16 -> cable -> ge17 -> HiGig -> ge41 -> cable -> ge40 -> unit 1 CPU; rev = the opposite.
   tools/fwd_pkt (build_bde_trace.py --fwdpkt) sends N frames (EtherType 0x88b5, locally administered MACs, <= 100/s)
   and counts them on the four netdevs; per-hop MIB deltas. A storm signature (any hop or ge1 > 10x N) runs restore.
 - count: per-hop MIB snapshot + L2 learning check (TABLE_LOOKUP of both test MACs, read only).
@@ -36,6 +36,7 @@ LOG = ROOT / "tmp/logs/asic_fwd_test.log"
 RESTORE = ROOT / "tmp/fwd_test/restore.json"
 IPIPE, EPIPE, MMU, XLP1 = 10, 11, 12, 6
 _DB = hwdb.lite()
+L0, L1 = _DB.loops()   # loop cable netdev names (.g GPHY end, .o octal end)
 HG_PHYS = {lp: v[0] for lp, v in _DB.higig().items()}
 HG_LANE = {lp: v[1] for lp, v in _DB.higig().items()}
 TEST_VID = 200
@@ -366,10 +367,10 @@ def counters() -> dict[str, int]:
     return {n: v[0] | (v[1] << 32 if len(v) > 1 and "HG" in n else 0) for n, v in zip(names, rd(ops))}
 
 
-HOPS = {"fwd": ["u0 ge8 GTPKT", "u0 ge17 GRPKT", "u0 HG28 TPKT", "u0 HG29 TPKT", "u1 HG28 RPKT", "u1 HG29 RPKT",
-                "u1 ge41 GTPKT", "u1 ge32 GRPKT"],
-        "rev": ["u1 ge32 GTPKT", "u1 ge41 GRPKT", "u1 HG28 TPKT", "u1 HG29 TPKT", "u0 HG28 RPKT", "u0 HG29 RPKT",
-                "u0 ge17 GTPKT", "u0 ge8 GRPKT"]}
+HOPS = {"fwd": [f"u0 {L0.g} GTPKT", f"u0 {L0.o} GRPKT", "u0 HG28 TPKT", "u0 HG29 TPKT", "u1 HG28 RPKT", "u1 HG29 RPKT",
+                f"u1 {L1.o} GTPKT", f"u1 {L1.g} GRPKT"],
+        "rev": [f"u1 {L1.g} GTPKT", f"u1 {L1.o} GRPKT", "u1 HG28 TPKT", "u1 HG29 TPKT", "u0 HG28 RPKT", "u0 HG29 RPKT",
+                f"u0 {L0.o} GTPKT", f"u0 {L0.g} GRPKT"]}
 
 
 def send(direction: str, count: int, rate: int) -> int:
@@ -385,7 +386,7 @@ def send(direction: str, count: int, rate: int) -> int:
     ge1_0 = int(_board.ssh("cat /sys/class/net/ge1/statistics/rx_packets")[1].split()[0])
     c0 = counters()
     # TAIL 200 ms: RX DMA + netif delivery take < 1 ms; covers a scheduling gap on the host after the last frame.
-    rc, out = _board.ssh(f"/tmp/fwd_pkt {tx} {count} {rate} {src} {dst} 200 ge8 ge17 ge41 ge32; cat /proc/loadavg",
+    rc, out = _board.ssh(f"/tmp/fwd_pkt {tx} {count} {rate} {src} {dst} 200 {L0.g} {L0.o} {L1.o} {L1.g}; cat /proc/loadavg",
                          call_s=count / rate * 1.25 + 10)
     c1 = counters()
     ge1_1 = int(_board.ssh("cat /sys/class/net/ge1/statistics/rx_packets")[1].split()[0])

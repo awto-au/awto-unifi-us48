@@ -19,7 +19,7 @@ Design and bench plan for the all-copper target: [#4](https://github.com/awto-au
 ## Representative-test rule (Dan, 2026-11-17)
 - One known-peer link per copper PHY family (integrated GPHY, octal) per chip; one link per SFP/SFP+ media type. No cable test of every jack.
 - Test an individual port only when inventory, mapping or use shows an anomaly.
-- Done for copper: loop cables front 8 <-> 17 (unit 0) and 32 <-> 41 (unit 1) link at 1G both ends ([driver-internals.md](driver-internals.md) s12.6, #123). These prove PHY/MAC link only.
+- Done for copper: loop cables front 16 <-> 17 (unit 0) and 40 <-> 41 (unit 1), moved from 8 / 32 on 2026-12-12; 1G both ends on the old ports ([driver-internals.md](driver-internals.md) s12.6, #123). These prove PHY/MAC link only.
 
 ## Stages
 1. CPU-path baseline (diagnostic only): bridge two copper ports on different chips in Linux; frames cross the CPU, proves both CMIC paths, not ASIC switching. Keep `ge1` reachable.

@@ -16,7 +16,7 @@ Detail and evidence: [board.md](board.md) (Port map, SFP ports 49-52), [driver-i
 | 5 | RJ45 5 | unit 0 (BCM53344, host SoC) | 6 | 5 | integrated GPHY, int bus 0 addr 4 | QSGMII0 lane 3 | `ge4` |  |  | I |
 | 6 | RJ45 6 | unit 0 (BCM53344, host SoC) | 7 | 4 | integrated GPHY, int bus 0 addr 3 | QSGMII0 lane 2 | `ge5` |  |  | I |
 | 7 | RJ45 7 | unit 0 (BCM53344, host SoC) | 8 | 3 | integrated GPHY, int bus 0 addr 2 | QSGMII0 lane 1 | `ge6` |  |  | I |
-| 8 | RJ45 8 | unit 0 (BCM53344, host SoC) | 9 | 2 | integrated GPHY, int bus 0 addr 1 | QSGMII0 lane 0 | `ge7` |  | loop cable to front 17 | I |
+| 8 | RJ45 8 | unit 0 (BCM53344, host SoC) | 9 | 2 | integrated GPHY, int bus 0 addr 1 | QSGMII0 lane 0 | `ge7` |  |  | I |
 | 9 | RJ45 9 | unit 0 (BCM53344, host SoC) | 10 | 10 | integrated GPHY, int bus 0 addr 11 | QSGMII1 lane 0 | `ge8` |  |  | I |
 | 10 | RJ45 10 | unit 0 (BCM53344, host SoC) | 11 | 11 | integrated GPHY, int bus 0 addr 12 | QSGMII1 lane 1 | `ge9` |  |  | I |
 | 11 | RJ45 11 | unit 0 (BCM53344, host SoC) | 12 | 12 | integrated GPHY, int bus 0 addr 13 | QSGMII1 lane 2 | `ge10` |  |  | I |
@@ -24,8 +24,8 @@ Detail and evidence: [board.md](board.md) (Port map, SFP ports 49-52), [driver-i
 | 13 | RJ45 13 | unit 0 (BCM53344, host SoC) | 14 | 14 | integrated GPHY, int bus 0 addr 16 | QSGMII1 lane 4 | `ge12` |  |  | I |
 | 14 | RJ45 14 | unit 0 (BCM53344, host SoC) | 15 | 15 | integrated GPHY, int bus 0 addr 17 | QSGMII1 lane 5 | `ge13` |  |  | I |
 | 15 | RJ45 15 | unit 0 (BCM53344, host SoC) | 16 | 16 | integrated GPHY, int bus 0 addr 18 | QSGMII1 lane 6 | `ge14` |  |  | I |
-| 16 | RJ45 16 | unit 0 (BCM53344, host SoC) | 17 | 17 | integrated GPHY, int bus 0 addr 19 | QSGMII1 lane 7 | `ge15` |  |  | I |
-| 17 | RJ45 17 | unit 0 (BCM53344, host SoC) | 18 | 18 | octal PHY, ext bus 0 `0x14` | QSGMII2 lane 0 | `ge16` |  | loop cable to front 8 | I |
+| 16 | RJ45 16 | unit 0 (BCM53344, host SoC) | 17 | 17 | integrated GPHY, int bus 0 addr 19 | QSGMII1 lane 7 | `ge15` |  | loop cable to front 17 | I |
+| 17 | RJ45 17 | unit 0 (BCM53344, host SoC) | 18 | 18 | octal PHY, ext bus 0 `0x14` | QSGMII2 lane 0 | `ge16` |  | loop cable to front 16 | I |
 | 18 | RJ45 18 | unit 0 (BCM53344, host SoC) | 19 | 19 | octal PHY, ext bus 0 `0x15` | QSGMII2 lane 1 | `ge17` |  |  | I |
 | 19 | RJ45 19 | unit 0 (BCM53344, host SoC) | 20 | 20 | octal PHY, ext bus 0 `0x16` | QSGMII2 lane 2 | `ge18` |  |  | I |
 | 20 | RJ45 20 | unit 0 (BCM53344, host SoC) | 21 | 21 | octal PHY, ext bus 0 `0x17` | QSGMII2 lane 3 | `ge19` |  |  | I |
@@ -40,7 +40,7 @@ Detail and evidence: [board.md](board.md) (Port map, SFP ports 49-52), [driver-i
 | 29 | RJ45 29 | unit 1 (BCM53346, PCIe) | 6 | 5 | integrated GPHY, int bus 0 addr 4 | QSGMII0 lane 3 | `ge4` |  |  | I |
 | 30 | RJ45 30 | unit 1 (BCM53346, PCIe) | 7 | 4 | integrated GPHY, int bus 0 addr 3 | QSGMII0 lane 2 | `ge5` |  |  | I |
 | 31 | RJ45 31 | unit 1 (BCM53346, PCIe) | 8 | 3 | integrated GPHY, int bus 0 addr 2 | QSGMII0 lane 1 | `ge6` |  |  | I |
-| 32 | RJ45 32 | unit 1 (BCM53346, PCIe) | 9 | 2 | integrated GPHY, int bus 0 addr 1 | QSGMII0 lane 0 | `ge7` |  | loop cable to front 41 | I |
+| 32 | RJ45 32 | unit 1 (BCM53346, PCIe) | 9 | 2 | integrated GPHY, int bus 0 addr 1 | QSGMII0 lane 0 | `ge7` |  |  | I |
 | 33 | RJ45 33 | unit 1 (BCM53346, PCIe) | 10 | 10 | integrated GPHY, int bus 0 addr 11 | QSGMII1 lane 0 | `ge8` |  |  | I |
 | 34 | RJ45 34 | unit 1 (BCM53346, PCIe) | 11 | 11 | integrated GPHY, int bus 0 addr 12 | QSGMII1 lane 1 | `ge9` |  |  | I |
 | 35 | RJ45 35 | unit 1 (BCM53346, PCIe) | 12 | 12 | integrated GPHY, int bus 0 addr 13 | QSGMII1 lane 2 | `ge10` |  |  | I |
@@ -48,8 +48,8 @@ Detail and evidence: [board.md](board.md) (Port map, SFP ports 49-52), [driver-i
 | 37 | RJ45 37 | unit 1 (BCM53346, PCIe) | 14 | 14 | integrated GPHY, int bus 0 addr 16 | QSGMII1 lane 4 | `ge12` |  |  | I |
 | 38 | RJ45 38 | unit 1 (BCM53346, PCIe) | 15 | 15 | integrated GPHY, int bus 0 addr 17 | QSGMII1 lane 5 | `ge13` |  |  | I |
 | 39 | RJ45 39 | unit 1 (BCM53346, PCIe) | 16 | 16 | integrated GPHY, int bus 0 addr 18 | QSGMII1 lane 6 | `ge14` |  |  | I |
-| 40 | RJ45 40 | unit 1 (BCM53346, PCIe) | 17 | 17 | integrated GPHY, int bus 0 addr 19 | QSGMII1 lane 7 | `ge15` |  |  | I |
-| 41 | RJ45 41 | unit 1 (BCM53346, PCIe) | 18 | 18 | octal PHY, ext bus 0 `0x14` | QSGMII2 lane 0 | `ge16` |  | loop cable to front 32 | I |
+| 40 | RJ45 40 | unit 1 (BCM53346, PCIe) | 17 | 17 | integrated GPHY, int bus 0 addr 19 | QSGMII1 lane 7 | `ge15` |  | loop cable to front 41 | I |
+| 41 | RJ45 41 | unit 1 (BCM53346, PCIe) | 18 | 18 | octal PHY, ext bus 0 `0x14` | QSGMII2 lane 0 | `ge16` |  | loop cable to front 40 | I |
 | 42 | RJ45 42 | unit 1 (BCM53346, PCIe) | 19 | 19 | octal PHY, ext bus 0 `0x15` | QSGMII2 lane 1 | `ge17` |  |  | I |
 | 43 | RJ45 43 | unit 1 (BCM53346, PCIe) | 20 | 20 | octal PHY, ext bus 0 `0x16` | QSGMII2 lane 2 | `ge18` |  |  | I |
 | 44 | RJ45 44 | unit 1 (BCM53346, PCIe) | 21 | 21 | octal PHY, ext bus 0 `0x17` | QSGMII2 lane 3 | `ge19` |  |  | I |
@@ -74,6 +74,7 @@ Detail and evidence: [board.md](board.md) (Port map, SFP ports 49-52), [driver-i
 ## Current cabling
 - Lives in [scripts/cabling.json](../scripts/cabling.json) (module, far end, link state per port); this doc is the fixed map only.
 - Fixed cabling (loop cables, sw1 far ends, management): column "Fixed cabling" above: loop cables and management from `ports.toml` (`loop_peer`, `role`), sw1 far ends from awto-dan `docs/lab/lab.toml` (inter-unit cabling, verification state).
+- Loop cables moved 2026-12-12 (GPHY end 8 -> 16, 32 -> 40); docs/measurements dated before name the old ports (ge8, ge32; spare ge9, ge33 -> ge15, ge39).
 - sw1 has three links to the US-48 (1G copper, SFP, SFP+): stock bridges them with STP off. Test with one link up, or set the others down on sw1 (runtime). Carrier is independent of forwarding.
 
 ## Which software drives which chip

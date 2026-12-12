@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """link_bounce — failure rate of link bring-up: N admin bounces of a port pair over ssh.
 
-- Default pair = the first hwdb loop pair (ge8 <-> ge17, cabled to each other). Refuses the management port and any port
+- Default pair = the first hwdb loop pair (ge16 <-> ge17, cabled to each other). Refuses the management port and any port
   in lab.toml `protected` for this unit. Needs both ends of the pair cabled to each other (a bounce only tests link-up with a partner).
 - Per round on the board: both down, 1 s, both up, poll carrier every loop pass (tight read loop, no usleep in busybox)
   with a cap, record the time each comes up. A port without carrier at the cap = a failed bring-up.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""frame_size_test: largest frame the unit 0 copper MACs pass, over the ge8 <-> ge17 loop cable (#173).
+"""frame_size_test: largest frame the unit 0 copper MACs pass, over the ge16 <-> ge17 loop cable (#173).
 
-Usage: scripts/frame_size_test.py [--mtus 1500,1504,1508,1518] [--tx ge8] [--rx ge17]
+Usage: scripts/frame_size_test.py [--mtus 1500,1504,1508,1518] [--tx ge16] [--rx ge17]
 - The receiver sits in a netns made like switchdev_test's host A (unshare + nsenter); TX and RX MTU are both raised, then `ping -s <mtu-28>` sends a frame of
   mtu + 18 bytes on the wire (14 header + 4 FCS). 3 pings per size; the table shows replies per MTU, so the first failing MTU gives the MAC limit.
 - Needs the loop cable and both ports free (not in a bridge). Restores MTU 1500 and removes the netns. Board address from _ipreg.

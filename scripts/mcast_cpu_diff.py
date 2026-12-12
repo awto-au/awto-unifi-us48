@@ -2,7 +2,7 @@
 """mcast_cpu_diff — read-only: unit 0 vs unit 1 state that decides unknown/IPv6 multicast to the CPU (#127).
 
 Usage: mcast_cpu_diff.py [--all]
-- Per unit, loop-cable ports (u0 ge8/ge17 = lport 9/18, u1 ge32/ge41 = lport 9/18) and their private VLANs (hwdb pvid = 4040 + front):
+- Per unit, loop-cable ports (u0 ge16/ge17, u1 ge40/ge41 = lport 17/18 on both units) and their private VLANs (hwdb pvid = 4040 + front):
   VLAN_TAB fields, VLAN_PROFILE_TAB / VLAN_PROFILE_2 at VLAN_PROFILE_PTR, L2MC at BC/UMC/UUC_IDX, PORT_TAB fields,
   per-port IGMP_MLD_PKT_CONTROL / PROTOCOL_PKT_CONTROL / (I)UNKNOWN_MCAST/UCAST_BLOCK_MASK_64, global CPU_CONTROL_*,
   ING_CONFIG_64, ING_MISC_CONFIG(2).
@@ -27,9 +27,9 @@ ROOT = Path(__file__).resolve().parent.parent
 LOG = ROOT / "tmp/logs/mcast_cpu_diff.log"
 IPIPE = 10
 DB = hwdb.default()
-# role -> (lport, front) per unit; hwdb/board/ports.toml (front 8/32 = lport 9, front 17/41 = lport 18)
-PORTS = {"peer": 9, "test": 18}
-FRONT = {0: {"peer": 8, "test": 17}, 1: {"peer": 32, "test": 41}}
+# role -> front per unit (loop cable GPHY end = peer, octal end = test); lports from hwdb/board/ports.toml
+FRONT = {u: {"peer": g, "test": o} for u, g, o in DB.loop_pairs()}
+PORTS = {r: DB.port(f)["logical"] for r, f in FRONT[0].items()}   # same lports on both units
 PORT_REGS = ("IGMP_MLD_PKT_CONTROL", "PROTOCOL_PKT_CONTROL", "UNKNOWN_MCAST_BLOCK_MASK_64",
              "IUNKNOWN_MCAST_BLOCK_MASK_64", "UNKNOWN_UCAST_BLOCK_MASK_64")
 GLOBAL_REGS = ("CPU_CONTROL_0", "CPU_CONTROL_1", "CPU_CONTROL_M", "ING_CONFIG_64", "ING_MISC_CONFIG",

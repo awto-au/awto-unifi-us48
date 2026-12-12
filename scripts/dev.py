@@ -1596,7 +1596,7 @@ def cmd_switch_check(extra: list[str]) -> int:
     return subprocess.call([sys.executable, str(REPO / "scripts/switch_check.py"), *extra], cwd=REPO)
 
 
-@command("N admin bounces of a cabled port pair (default ge8 <-> ge17): failure rate + link-up time",
+@command("N admin bounces of a cabled port pair (default: first hwdb loop pair): failure rate + link-up time",
          args="[--pair A B] [--rounds N] [--selftest]", kind="action")
 def cmd_link_bounce(extra: list[str]) -> int:
     return subprocess.call([sys.executable, str(REPO / "scripts/link_bounce.py"), *extra], cwd=REPO)

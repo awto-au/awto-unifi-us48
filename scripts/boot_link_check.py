@@ -46,7 +46,7 @@ def parse(out: str):
 
 
 def selftest() -> int:
-    ok = parse("T 31 waited=4\nC ge1 1\nC ge8 0\nR 2\n") == (31, 4, {"ge1": "1", "ge8": "0"}, 2) and parse("x") is None
+    ok = parse("T 31 waited=4\nC ge1 1\nC ge2 0\nR 2\n") == (31, 4, {"ge1": "1", "ge2": "0"}, 2) and parse("x") is None
     print("PASS selftest" if ok else "FAIL selftest")
     return 0 if ok else 1
 

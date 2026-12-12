@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """copper_admin_test — admin down/up of a copper port drops/restores the link at the far end (#133), over ssh.
 
-Usage: copper_admin_test.py [--reps N] [--pair ge8,ge17] [--down]
-- Loop cables from hwdb/board/ports.toml (ge8<->ge17 unit 0, ge32<->ge41 unit 1); both directions, N reps (default 5).
+Usage: copper_admin_test.py [--reps N] [--pair ge16,ge17] [--down]
+- Loop cables from hwdb/board/ports.toml (ge16<->ge17 unit 0, ge40<->ge41 unit 1); both directions, N reps (default 5).
 - One rep (random 0-1 s start offset vs the 1 s driver link poll), timed on the board (/proc/uptime, 10 ms): `ip link set X down` -> far end carrier 0 (limit DOWN_LIMIT_S);
   `ip link set X up` -> both ends carrier 1 + link_speed 1000 (limit UP_LIMIT_S). Expiry = FAIL with the elapsed time.
 - Never the management port (ge1). Temperatures before/after (stop: die >= 108 C, LM75 >= 78 C).

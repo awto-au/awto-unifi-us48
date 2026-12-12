@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """storm_test: per-class storm limits through the sysfs `storm_ctl` of the module under test (#221).
 
-Usage: storm_test.py UNIT   (0: ingress ge8, egress ge3, flood from ge17; 1: ingress ge32, egress ge40, flood from ge41)
+Usage: storm_test.py UNIT   (0: ingress ge16, egress ge3, flood from ge17; 1: ingress ge40, egress ge26, flood from ge41)
 - Temporary bridge of ingress + egress port (STP off) on the board, loop-cable partner unbridged; ingress port limited to
   20 / 64 Mbit/s per class (bc, mc, dlf) via sysfs; 2 s flood; prints egress Mbit/s per class and with the limit off.
 - Always removes the bridge, resets `storm_ctl` to off, deletes /tmp/pktblast. Log: tmp/logs/storm_test.log.
@@ -19,10 +19,12 @@ help_guard(__doc__)
 import _board  # noqa: E402
 import egress_counters  # noqa: E402
 import storm_probe  # noqa: E402
+import hwdb  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 LOG = ROOT / "tmp/logs/storm_test.log"
-PORTS = {0: (8, 3, 17), 1: (32, 40, 41)}
+EGRESS = {0: 3, 1: 26}   # non-loop copper fronts per unit
+PORTS = {u: (g, EGRESS[u], o) for u, g, o in hwdb.lite().loop_pairs()}   # (ingress, egress, flood) fronts
 LIMITS_KBPS = (20000, 64000)
 FRAME_BYTES = storm_probe.FLOOD_PAYLOAD + 4  # pktblast SIZE excludes FCS
 

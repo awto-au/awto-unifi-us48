@@ -3,7 +3,7 @@
 
 Usage: copper_check.py [--no-octal] [--down]
 - netdevs: ge1-ge48 + xe49/xe50 exist.
-- pairs: ip link set up the loop pairs ge8<->ge17 (unit 0) and ge32<->ge41 (unit 1, scripts/cabling.json); decided from
+- pairs: ip link set up the loop pairs ge16<->ge17 (unit 0) and ge40<->ge41 (unit 1, scripts/cabling.json); decided from
   state, not a log line (#130): both ends carrier 1, operstate up, link_speed 1000, and 2 ARP probes (arping -D) each
   way counted in the far end's rx_packets. A link that was already up passes the same way.
 - octal: with a pair linked, ip link set up a second port of the same octal (ge18 / ge42): the linked pair must keep

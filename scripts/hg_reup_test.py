@@ -15,11 +15,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _cli import help_guard  # noqa: E402
+import hwdb  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 LOG = ROOT / "tmp/logs/hg_reup_test.log"
 PY = sys.executable
-UP = "ge8 ge17 ge32 ge41 ge4 ge25"
+L0, L1 = hwdb.lite().loops()
+UP = f"{L0.g} {L0.o} {L1.g} {L1.o} ge4 ge25"
 # xunit --runs 1: FAIL run 17 s, PASS 12 s (2026-12-12) x 1.25 = 21 s + ~1 s per ssh call for 4 extra calls; expiry = FAIL
 XUNIT_S = 26
 # mod_reload: ~10 s measured 2026-12-12; 60 s covers its own console fallback after a lost ssh (its limit); expiry = logged
@@ -59,7 +61,7 @@ def reload(mod: str = "us48_cmic") -> None:
     rc, out = run([PY, str(ROOT / "scripts/mod_reload.py"), mod], RELOAD_S)
     log(f"reload {mod} rc {rc}: {out.strip().splitlines()[-1] if out.strip() else ''}")
     lx(f"for p in {UP}; do ip link set $p up; done")
-    time.sleep(6)	# copper AN on ge8/ge32 after admin up (~3 s, ge25 ~6 s; mod_reload notes)
+    time.sleep(6)	# copper AN on ge16/ge40 after admin up (~3 s, ge25 ~6 s; mod_reload notes)
 
 
 def main() -> int:

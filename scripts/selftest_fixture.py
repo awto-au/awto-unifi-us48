@@ -19,6 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _cli import help_guard  # noqa: E402
+import hwdb  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 OVERLAY = ROOT / "mainline/rootfs/overlay"
@@ -106,7 +107,7 @@ def build_tree(bad: bool, bb: Path) -> dict:
         put("sys/bus/pci/devices/0000:01:00.0/device", "0x8346\n")
         put("sys/bus/pci/devices/0000:01:00.0/current_link_speed", "5.0 GT/s PCIe\n")
         put("sys/bus/pci/devices/0000:01:00.0/current_link_width", "2\n")
-    for p, cu in (("ge1", True), ("xe49", False), ("xe50", False), ("ge40", True)):
+    for p, cu in (("ge1", True), ("xe49", False), ("xe50", False), (hwdb.lite().probe_netdevs(1)[0], True)):
         put(f"sys/class/net/{p}/operstate", "up\n")
         if cu:
             put(f"sys/class/net/{p}/copper_ready", "1\n" if p == "ge1" else "0\n")

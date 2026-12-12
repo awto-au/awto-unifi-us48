@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """port_audit: every front port in one table: netdev link/MAC state + counters, PoE state (docs/poe.md), anomalies flagged.
 
-Usage: scripts/port_audit.py [--expect ge1,ge8,ge17,ge32,ge41,ge40]
+Usage: scripts/port_audit.py [--expect ge1,ge16,ge17,ge40,ge41]
 - One ssh round trip reads sysfs on the board (no writes): per netdev operstate/carrier/speed/duplex/carrier_changes + rx/tx packets, errors, drops;
   per PoE chip (bus 7 = PoE-01..06, bus 8 = PoE-07..12; front = 4 x (chip - 1) + port) `portN_status`, `portN_counters`.
 - FLAGS (need a look): netdev missing, an --expect port without link, rx/tx errors, PoE short / overload / power-denied counters non-zero.
 - NOTES (explained or benign): rx drops (frames with no protocol handler, e.g. LAN broadcasts), tx drops, carrier flaps, PoE delivering while the data port is
   admin-down (only ge1, xe49, xe50 are brought up at boot), PoE `invalid_signature` (a non-PD device on the port, e.g. the uplink), SFP cage states, DMA irq counters.
-- --expect default = ge1 only (uplink via sw2): the loop pairs ge8<->ge17, ge32<->ge41 and the camera ports are admin-down until a test or `ip link set up`.
+- --expect default = ge1 only (uplink via sw2): the loop pairs ge16<->ge17, ge40<->ge41 and the camera ports are admin-down until a test or `ip link set up`.
 Log: tmp/logs/port_audit.log
 """
 import argparse

@@ -8,30 +8,30 @@ Usage: switchdev_test.py <preflight|bpdu|fdb|linkdown|burst|rate|vlan|stp|mgmt|a
 - preflight (read only): module params, ports, slot ASIC VLANs (hwdb VID_SLOT_BASE + 0-7) free, L2_USER_ENTRY, L2_AGE_TIMER
   (both units = stock 0x0010012c, #131), ING_CONFIG_64.SVL_ENABLE, PORT_TAB.EN_IFILTER 1 (set at probe, #144);
   logs EGR_PORT.EN_EFILTER.
-- vlan (unit 0): brv{ge8, ge9} with vlan_filtering 1 before the joins, STP off; host A = ge17 in a netns (ge17 stays private).
-  ge8: VID 1 PVID untagged + 10 tagged; ge9: 10 + 20 tagged (no PVID); brv self VID 10 + brv.10. First, with no tagged frame
-  out yet: EN_IFILTER 1 on ge8/ge9/ge17 (probe, #144) read back, and tagged frames out ge8 (ge8.10, DA = brv MAC) must not reach ge17's CPU while
+- vlan (unit 0): brv{ge16, ge15} with vlan_filtering 1 before the joins, STP off; host A = ge17 in a netns (ge17 stays private).
+  ge16: VID 1 PVID untagged + 10 tagged; ge15: 10 + 20 tagged (no PVID); brv self VID 10 + brv.10. First, with no tagged frame
+  out yet: EN_IFILTER 1 on ge16/ge15/ge17 (probe, #144) read back, and tagged frames out ge16 (ge16.10, DA = brv MAC) must not reach ge17's CPU while
   untagged ones do: a leak there would loop the cable. Then: ASIC VLAN/EGR_VLAN/PORT_TAB/STG read back, untagged + tagged
-  pings, A learned per VID (L2X + bridge), host entries per VID, static per VID, VID 20 from A dropped by ge8's ingress
+  pings, A learned per VID (L2X + bridge), host entries per VID, static per VID, VID 20 from A dropped by ge16's ingress
   filter (rx delta vs a VID 10 control), PVID 1 -> 10 moves untagged learning, reserved VID and a second VLAN-aware bridge
   (ge10, no cable) refused, vlan_filtering 0 (slot VLAN, VIDs gone, VLAN 1 = snapshot) and 1 again. Teardown: VLAN 1 words,
   EN_IFILTER and the private-STG states = snapshot.
-- bpdu: brA{ge8} + brB{ge17}, STP on (kernel-minimum timers): two ASIC VLANs, the cable joins them, no loop possible.
+- bpdu: brA{ge16} + brB{ge17}, STP on (kernel-minimum timers): two ASIC VLANs, the cable joins them, no loop possible.
   Pass = both bridges agree on one root (BPDUs crossed the ASIC to the CPU in listening = HW blocking state), both ports
   forwarding, STG reads 3 for both. Without the BPDU trap each bridge stays its own root: safe fail.
-- fdb: brsw{ge8, ge9}, STP off (ge9 has no cable). ge17 = host A in a netns (10.48.30.2/24), brsw 10.48.30.1/24.
-  Ping brsw from A; ASIC VLAN/EGR_VLAN/STG/PORT_TAB read back; L2 lookups: A's MAC learned on ge8 (dynamic), brsw MAC
+- fdb: brsw{ge16, ge15}, STP off (ge15 has no cable). ge17 = host A in a netns (10.48.30.2/24), brsw 10.48.30.1/24.
+  Ping brsw from A; ASIC VLAN/EGR_VLAN/STG/PORT_TAB read back; L2 lookups: A's MAC learned on ge16 (dynamic), brsw MAC
   -> CPU (static host entry); learning off -> CML 0 + flush, on again; flood off refused; ageing 10 s -> L2_AGE_TIMER.
-- burst (unit 0: brbu{ge8, ge9}, host ge17; unit 1: brbu{ge32, ge33}, host ge41; ge9/ge33 no cable): static sink MAC on
+- burst (unit 0: brbu{ge16, ge15}, host ge17; unit 1: brbu{ge40, ge39}, host ge41; ge15/ge39 no cable): static sink MAC on
   the cable-less port; one probe frame (learn latency), idle CPU with vs without the bridge, then 512 new sources back to
   back (tools/l2_burst, DA = the sink: no frame reaches the CPU or a wire, so the pps guards see none; one burst per unit).
   Pass = 'L2 resync (FIFO full)' logged, bridge extern_learn set = the driver's L2X dump (`self`) after it, statics kept.
-- linkdown (unit 0, #135, #133): brld{ge8, ge9}, host A on ge17 (netns) learned on ge8; ge8 loses carrier (far end ge17
-  admin down = PHY power-down, then ge8 admin down). Pass = ge8 carrier 0, A gone from L2X + bridge, static sink kept;
+- linkdown (unit 0, #135, #133): brld{ge16, ge15}, host A on ge17 (netns) learned on ge16; ge16 loses carrier (far end ge17
+  admin down = PHY power-down, then ge16 admin down). Pass = ge16 carrier 0, A gone from L2X + bridge, static sink kept;
   latency from dmesg time stamps.
 - rate (both units, same ports as burst, #135): one bridge per run, RATE_N sources paced at each RATE_PPS. Logged: learned
   (L2X, bridge, monitor) vs sent by time mark, resync walks, the run's FIFO counters, drain CPU. Pass = bridge = L2X.
-- stp: runs bpdu first (refuses on its FAIL), then brstp{ge8, ge17} = both ends of the loop cable, STP on before the
+- stp: runs bpdu first (refuses on its FAIL), then brstp{ge16, ge17} = both ends of the loop cable, STP on before the
   joins. Pass = one port blocking (STG 1), the other forwarding (STG 3), BPDUs still reaching the blocking port, no storm.
 - mgmt: brmg + ge1 must be refused (EPERM). Board-side deadman deletes brmg after 5 s whatever happens.
 - Teardown after every step: bridges deleted, netns holder killed, ge17 back in the root ns; ASIC VLAN invalid, PORT_TAB
@@ -43,7 +43,7 @@ Usage: switchdev_test.py <preflight|bpdu|fdb|linkdown|burst|rate|vlan|stp|mgmt|a
   bpdu uses fd 6 s: roots must agree while both ports listen (HW SP_TREE 1); GPORT MIB + netdev counters of a 4 s window.
 - Temps before/after each step (stop: die >= 108 C, LM75 >= 78 C). Exit 0 pass, 1 fail, 2 usage/precondition.
   fdb also (iproute2 `bridge` in the rootfs): A shows in `bridge fdb show` as extern_learn + offload (driver L2_MOD_FIFO
-  drain); static `bridge fdb add` on ge9 lands in L2X; learn latency = probe frame TX stamp -> `bridge -timestamp monitor`
+  drain); static `bridge fdb add` on ge15 lands in L2X; learn latency = probe frame TX stamp -> `bridge -timestamp monitor`
   extern_learn line (limit 1.25 x (10 ms drain + 2 ms)); with ageing 10 s and A silent, HW ageing removes A and the probe
   MAC from L2X and the bridge (limit 1.25 x (2 x 10 s + 2 sampler periods)); statics survive; `bridge fdb del`. Deadman 130 s.
 - Log: tmp/logs/switchdev_test.log
@@ -69,7 +69,8 @@ ROOT = Path(__file__).resolve().parent.parent
 LOG = ROOT / "tmp/logs/switchdev_test.log"
 IPIPE, EPIPE = 10, 11
 _DB = hwdb.lite()
-_LOOP = _DB.loop_pairs()    # [(unit, GPHY end, octal end)]; the bridge's second port is GPHY end + 1 (no cable)
+_LOOP = _DB.loop_pairs()    # [(unit, GPHY end, octal end)]; the bridge's second port is GPHY end - 1 (no cable)
+L0, L1 = _DB.loops()        # netdev names: .g GPHY end, .s spare (no cable), .o octal end
 
 
 def _names(*fronts):
@@ -78,8 +79,8 @@ def _names(*fronts):
 
 # lport / private VLAN / GPORT block+lane: hwdb/board/ports.toml (unit 0 shown by LP, PVID, MIB)
 _U0 = _LOOP[0]
-LP = {_DB.netdev(f): _DB.port(f)["logical"] for f in (_U0[1], _U0[1] + 1, _U0[2])}
-PVID = {_DB.netdev(f): _DB.pvid(f) for f in (_U0[1], _U0[1] + 1, _U0[2])}
+LP = {_DB.netdev(f): _DB.port(f)["logical"] for f in (_U0[1], _U0[1] - 1, _U0[2])}
+PVID = {_DB.netdev(f): _DB.pvid(f) for f in (_U0[1], _U0[1] - 1, _U0[2])}
 MIB = {_DB.netdev(f): _DB.gport(f) for f in (_U0[1], _U0[2])}
 MAC_GE17 = hwdb.mac(_U0[2])
 FD_CS, HELLO_CS, MAXAGE_CS = 200, 100, 600   # kernel minimum with STP on, centiseconds
@@ -95,7 +96,7 @@ SAMPLE_S = 0.5
 SAMPLE_STALL_S = 2.5    # 5 sampler periods without a line = sampler/ssh dead
 PING_S = 4.0            # 3 echoes at 1 s = 2 s + ARP + ssh start
 LINK_S = 5.0            # 1000BASE-T AN ~3 s + 1 s driver link poll, 1.25x (copper_check.py LINK_LIMIT_S)
-MAC_STATIC = "02:75:73:34:38:aa"          # test-only static FDB entry on ge9/ge33 (also the DA sink of the probe frames)
+MAC_STATIC = "02:75:73:34:38:aa"          # test-only static FDB entry on ge15/ge39 (also the DA sink of the probe frames)
 MAC_LAT = "02:75:73:34:38:b0"             # one probe frame: learn latency + ageing
 BURST_BASE = "02:75:73:35:00:00"          # burst sources BURST_BASE + i
 BURST_N = 512           # > 4 x the 128-entry L2_MOD_FIFO; DA = MAC_STATIC (no carrier): no frame reaches the CPU or a wire
@@ -121,7 +122,7 @@ STATE = "/tmp/swd"
 BRIDGES = ("brA", "brB", "brsw", "brstp", "brmg", "brbu", "brld", "brv", "brv2")
 SLOT0 = _DB.vid_const("VID_SLOT_BASE")       # VLAN-unaware slot 0 ASIC VLAN (hwdb/board/vlan.toml)
 RSVD_MIN = _DB.vid_const("VID_RSVD_MIN")     # first driver-reserved VID
-VID_T, VID_X = 10, 20   # vlan step: VID 10 on ge8 + ge9 (tagged), VID 20 on ge9 only (ingress-filter probe on ge8)
+VID_T, VID_X = 10, 20   # vlan step: VID 10 on ge16 + ge15 (tagged), VID 20 on ge15 only (ingress-filter probe on ge16)
 NET_TA, NET_TBR = "10.48.32.2", "10.48.32.1"     # VID 10: ge17.10 (netns) <-> brv.10
 MAC_PV = "02:75:73:34:38:b1"             # vlan step: untagged probe after the PVID change
 MAC_IF = "02:75:73:34:38:c0"             # vlan step: ingress-filter probe sources MAC_IF + i
@@ -132,9 +133,9 @@ VLAN_DEADMAN_S = 120    # vlan step ~60 s (setup 10 + carrier 5 + probes 4 + 4 p
 VLAN_SUB = (VID_T, VID_X)                # 802.1Q subinterfaces of the netns host, deleted before the host moves back
 # burst step per unit: bridge ports (second one without cable), host port (netns), lports, private VIDs, dmesg device
 _DEV = {0: "us48_cmic_u0 us48_cmic_u0:", 1: "us48_pci.cmic.0:"}
-UNITS = {u: {"br": tuple(_names(g, g + 1)), "host": _DB.netdev(o),
-             "lp": {_DB.netdev(f): _DB.port(f)["logical"] for f in (g, g + 1, o)},
-             "pvid": {_DB.netdev(f): _DB.pvid(f) for f in (g, g + 1, o)}, "dev": _DEV[u]} for u, g, o in _LOOP}
+UNITS = {u: {"br": tuple(_names(g, g - 1)), "host": _DB.netdev(o),
+             "lp": {_DB.netdev(f): _DB.port(f)["logical"] for f in (g, g - 1, o)},
+             "pvid": {_DB.netdev(f): _DB.pvid(f) for f in (g, g - 1, o)}, "dev": _DEV[u]} for u, g, o in _LOOP}
 TOOL = "/tmp/l2_burst"  # tools/l2_burst.c (build_bde_trace.py --l2burst), pushed when missing
 NET_A, NET_BR = "10.48.30.2", "10.48.30.1"
 DB = hwdb.default()
@@ -382,18 +383,18 @@ def rates(a: dict, z: dict) -> tuple[float, float]:
     return (n / dt if dt > 0 else 0.0), (100.0 * (tot - idle) / tot if tot > 0 else 0.0)
 
 
-def cleanup_cmd(host: str = "ge17") -> str:
+def cleanup_cmd(host: str = L0.o) -> str:
     """Board-side undo, shared by the guard and teardown: fdb monitor killed, bridges down + deleted, netns holder killed
     (the host port returns to the root ns when its namespace dies; it is also moved back first)."""
     brs = "; ".join(f"if [ -d /sys/class/net/{x} ]; then ip link set {x} down; brctl delbr {x}; fi" for x in BRIDGES)
     subs = "; ".join(f"ip link del {host}.{v} 2>/dev/null" for v in VLAN_SUB)
-    return (f"kill $(cat {STATE}/mon.pid 2>/dev/null) 2>/dev/null; rm -f {STATE}/mon.pid; ip link del ge8.{VID_T} 2>/dev/null; "
+    return (f"kill $(cat {STATE}/mon.pid 2>/dev/null) 2>/dev/null; rm -f {STATE}/mon.pid; ip link del {L0.g}.{VID_T} 2>/dev/null; "
             f"{brs}; if [ -e {STATE}/A.pid ]; then nsenter -t $(cat {STATE}/A.pid) -n sh -c '{subs}; ip addr flush dev {host}; "
             f"ip link set {host} netns 1' 2>/dev/null; kill $(cat {STATE}/A.pid) 2>/dev/null; rm -f {STATE}/A.pid; "
             f"ip link set {host} up; fi")    # fdb/burst precondition: the host port was up (carrier) before the move
 
 
-def guard_start(b: Board, ports: tuple, deadman_s: int = DEADMAN_S, host: str = "ge17") -> None:
+def guard_start(b: Board, ports: tuple, deadman_s: int = DEADMAN_S, host: str = L0.o) -> None:
     pk = "; ".join(f"{cpu_pk(p)}" for p in ports) or "echo 0 0"
     loop = (f"i=0; p0=; while [ $i -lt {deadman_s} ]; do read -t 1 x <> {STATE}/f; i=$((i+1)); "
             f"n=$( ({pk}) | awk '{{s+=$1+$2}} END{{print s+0}}'); "    # '$( (': '$((' is arithmetic
@@ -404,7 +405,7 @@ def guard_start(b: Board, ports: tuple, deadman_s: int = DEADMAN_S, host: str = 
          f"echo $! > {STATE}/guard.pid", allow_ge1=True)
 
 
-def teardown(b: Board, host: str = "ge17") -> None:
+def teardown(b: Board, host: str = L0.o) -> None:
     b.sh(f"kill $(cat {STATE}/guard.pid {STATE}/ping.pid 2>/dev/null) 2>/dev/null; {cleanup_cmd(host)}; rm -rf {STATE}; true",
          check=False, allow_ge1=True)
 
@@ -456,7 +457,7 @@ def precondition(b: Board, ports: tuple, unit: int = 0) -> None:
     if "exists" in out or "enslaved" in out or "holder" in out:
         raise Fail(f"precondition: no test bridge, no enslaved port, no holder: {out!r}")
     for p in ports:
-        if p not in ("ge9", "ge33") and f"{p} 1" not in out:
+        if p not in (L0.s, L1.s) and f"{p} 1" not in out:
             raise Fail(f"precondition: {p} carrier 1: {out!r}")
 
 
@@ -507,8 +508,8 @@ def preflight(b: Board) -> None:
 
 
 def step_bpdu(b: Board) -> bool:
-    log("=== bpdu: brA{ge8} + brB{ge17}, STP on: root agreement needs BPDUs through the HW blocking state")
-    ports = ("ge8", "ge17")
+    log(f"=== bpdu: brA{{{L0.g}}} + brB{{{L0.o}}}, STP on: root agreement needs BPDUs through the HW blocking state")
+    ports = (L0.g, L0.o)
     precondition(b, ports)
     before = snapshot(b) if b.apply else []
     thermal(b, "before bpdu")
@@ -520,7 +521,7 @@ def step_bpdu(b: Board) -> bool:
         if b.apply:
             sm = Sampler(ports)
             sm.next()
-        b.sh("brctl addif brA ge8; brctl addif brB ge17")
+        b.sh(f"brctl addif brA {L0.g}; brctl addif brB {L0.o}")
         (va, sa), (vb, sb) = offload_info(b, "brA"), offload_info(b, "brB")
         vids = [va, vb]
         if not b.apply:
@@ -556,7 +557,7 @@ def step_bpdu(b: Board) -> bool:
                 b.check("bpdu root agreement", False, f"roots {roots} states {s['state']} after {s['t'] - t0:.1f} s "
                         f"(limit {settle:.2f} s): BPDUs not reaching the CPU through the ASIC")
                 return False
-        st = (stg_state(b, sa, "ge8"), stg_state(b, sb, "ge17"))
+        st = (stg_state(b, sa, L0.g), stg_state(b, sb, L0.o))
         e, f = b.rmem("VLAN_TAB", va)
         bm_a = field(e, *f["PORT_BITMAP"])
         e, f = b.rmem("VLAN_TAB", vb)
@@ -564,8 +565,8 @@ def step_bpdu(b: Board) -> bool:
         ok = b.check("bpdu root agreement", True, f"brA VLAN {va} STG {sa}, brB VLAN {vb} STG {sb}")
         ok &= b.check("bpdu agreement in HW blocking (listening)", all(v == "1" for v in agree[1].values()),
                       f"states at agreement {agree[1]}, {agree[0]:.1f} s (forward_delay {BPDU_FD_CS / 100:.0f} s)")
-        ok &= b.check("bpdu STG forwarding", st == (3, 3), f"SP_TREE ge8 {st[0]} ge17 {st[1]}")
-        ok &= b.check("bpdu VLAN bitmaps", bm_a == 1 | 1 << LP["ge8"] and bm_b == 1 | 1 << LP["ge17"], f"{bm_a:#x} {bm_b:#x}")
+        ok &= b.check("bpdu STG forwarding", st == (3, 3), f"SP_TREE {L0.g} {st[0]} {L0.o} {st[1]}")
+        ok &= b.check("bpdu VLAN bitmaps", bm_a == 1 | 1 << LP[L0.g] and bm_b == 1 | 1 << LP[L0.o], f"{bm_a:#x} {bm_b:#x}")
         return ok
     finally:
         if sm:
@@ -678,9 +679,9 @@ def fifo_off_line(b: Board, unit: int) -> str:
 
 
 def step_fdb(b: Board) -> None:
-    log("=== fdb: brsw{ge8, ge9}, STP off; host A = ge17 in a netns")
-    ports = ("ge8", "ge9")
-    precondition(b, ("ge8", "ge9", "ge17"))
+    log(f"=== fdb: brsw{{{L0.g}, {L0.s}}}, STP off; host A = {L0.o} in a netns")
+    ports = (L0.g, L0.s)
+    precondition(b, (L0.g, L0.s, L0.o))
     before = snapshot(b) if b.apply else []
     thermal(b, "before fdb")
     vid, sm, ns = 4000, None, f"nsenter -t $(cat {STATE}/A.pid) -n"
@@ -688,11 +689,11 @@ def step_fdb(b: Board) -> None:
         guard_start(b, ports, FDB_DEADMAN_S)
         b.sh(f"mkfifo {STATE}/holdA; setsid unshare -n sh -c 'read x <> {STATE}/holdA' </dev/null >/dev/null 2>&1 & "
              f"echo $! > {STATE}/A.pid")
-        b.sh(f"ip link set ge17 down; ip link set ge17 netns $(cat {STATE}/A.pid); "
-             f"{ns} sh -c 'echo 1 > /proc/sys/net/ipv6/conf/ge17/disable_ipv6 2>/dev/null; ip link set lo up; "
-             f"ip link set ge17 up; ip addr add {NET_A}/24 dev ge17'")    # no IPv6 ND/MLD from A: the ageing check needs A silent
+        b.sh(f"ip link set {L0.o} down; ip link set {L0.o} netns $(cat {STATE}/A.pid); "
+             f"{ns} sh -c 'echo 1 > /proc/sys/net/ipv6/conf/{L0.o}/disable_ipv6 2>/dev/null; ip link set lo up; "
+             f"ip link set {L0.o} up; ip addr add {NET_A}/24 dev {L0.o}'")    # no IPv6 ND/MLD from A: the ageing check needs A silent
         br_make(b, "brsw", False)
-        b.sh(f"ip addr add {NET_BR}/24 dev brsw; brctl addif brsw ge8; brctl addif brsw ge9")
+        b.sh(f"ip addr add {NET_BR}/24 dev brsw; brctl addif brsw {L0.g}; brctl addif brsw {L0.s}")
         vid, stg = offload_info(b, "brsw")
         if b.apply:
             sm = Sampler(ports, FDB_DEADMAN_S)
@@ -700,13 +701,13 @@ def step_fdb(b: Board) -> None:
         # ge17 went down/up for the netns move: wait for carrier (both cable ends), samples keep the guards running
         while sm:
             # /sys shows the root netns only: carrier inside the netns from ip LOWER_UP
-            c = b.sh(f"{ns} ip -o link show ge17 | grep -c LOWER_UP; cat /sys/class/net/ge8/carrier", check=False, quiet=True).split()
+            c = b.sh(f"{ns} ip -o link show {L0.o} | grep -c LOWER_UP; cat /sys/class/net/{L0.g}/carrier", check=False, quiet=True).split()
             el = sm.next()["t"] - sm.hist[0]["t"]
             if c == ["1", "1"]:
-                log(f"  carrier ge17 (netns) + ge8 after {el:.1f} s")
+                log(f"  carrier {L0.o} (netns) + {L0.g} after {el:.1f} s")
                 break
             if el > LINK_S:
-                raise Fail(f"no carrier ge17/ge8 {el:.1f} s after the move (limit {LINK_S} s): {c}")
+                raise Fail(f"no carrier {L0.o}/{L0.g} {el:.1f} s after the move (limit {LINK_S} s): {c}")
         b.sh(f"{ns} ping -c 3 {NET_BR} > {STATE}/ping 2>&1 & echo $! > {STATE}/ping.pid")
         if sm:
             sm.wait(PING_S)
@@ -717,49 +718,49 @@ def step_fdb(b: Board) -> None:
         b.check("fdb ping brsw from host A", bool(got) and int(got.group(1)) >= 1, " | ".join(out.splitlines()[-2:]))
         e, f = b.rmem("VLAN_TAB", vid)
         g, gf = b.rmem("EGR_VLAN", vid)
-        want = 1 | 1 << LP["ge8"] | 1 << LP["ge9"]
+        want = 1 | 1 << LP[L0.g] | 1 << LP[L0.s]
         b.check("fdb VLAN_TAB", field(e, *f["PORT_BITMAP"]) == want and field(e, *f["STG"]) == stg and field(e, *f["FID_ID"]) == vid,
                 f"VLAN {vid} bitmap {field(e, *f['PORT_BITMAP']):#x} STG {field(e, *f['STG'])} FID {field(e, *f['FID_ID'])}")
         b.check("fdb EGR_VLAN", field(g, *gf["PORT_BITMAP"]) == want and field(g, *gf["UT_BITMAP"]) == want and field(g, *gf["STG"]) == stg,
                 f"PORT {field(g, *gf['PORT_BITMAP']):#x} UT {field(g, *gf['UT_BITMAP']):#x} STG {field(g, *gf['STG'])}")
-        st = (stg_state(b, stg, "ge8"), stg_state(b, stg, "ge9"))
-        b.check("fdb STG states", st == (3, 0), f"ge8 {st[0]} (want 3, forwarding), ge9 {st[1]} (want 0, no carrier)")
-        e, f = b.rmem("PORT_TAB", LP["ge8"])
-        b.check("fdb PORT_TAB ge8", field(e, *f["PORT_VID"]) == vid and field(e, *f["CML_FLAGS_NEW"]) == 8,
+        st = (stg_state(b, stg, L0.g), stg_state(b, stg, L0.s))
+        b.check("fdb STG states", st == (3, 0), f"{L0.g} {st[0]} (want 3, forwarding), {L0.s} {st[1]} (want 0, no carrier)")
+        e, f = b.rmem("PORT_TAB", LP[L0.g])
+        b.check(f"fdb PORT_TAB {L0.g}", field(e, *f["PORT_VID"]) == vid and field(e, *f["CML_FLAGS_NEW"]) == 8,
                 f"PORT_VID {field(e, *f['PORT_VID'])} CML {field(e, *f['CML_FLAGS_NEW'])}")
         a = b.l2_lookup(vid, MAC_GE17)
-        b.check("fdb HW learned host A on ge8", bool(a) and a["PORT_NUM"] == LP["ge8"] and not a["STATIC_BIT"] and a["MODULE_ID"] == 0,
+        b.check(f"fdb HW learned host A on {L0.g}", bool(a) and a["PORT_NUM"] == LP[L0.g] and not a["STATIC_BIT"] and a["MODULE_ID"] == 0,
                 str(a))
         el, ln = fdb_wait(b, sm, MAC_GE17, True, FIFO_WAIT_S)
-        b.check("fdb HW-learned A in bridge fdb (L2 FIFO)", ln is not None and "dev ge8" in ln and "offload" in ln.split()
+        b.check("fdb HW-learned A in bridge fdb (L2 FIFO)", ln is not None and f"dev {L0.g}" in ln and "offload" in ln.split()
                 and "extern_learn" in ln.split(), f"{el:.1f} s (limit {FIFO_WAIT_S:.2f} s): {ln!r}")
         brmac = b.sh("cat /sys/class/net/brsw/address", quiet=True)
         h = b.l2_lookup(vid, brmac)
         b.check("fdb host entry brsw -> CPU", bool(h) and h["CPU"] == 1 and h["STATIC_BIT"] == 1 and h["PORT_NUM"] == 0, f"{brmac} {h}")
         # static FDB to a port: ADD_TO_DEVICE -> static L2X entry, OFFLOADED back; stays until the end (probe DA sink)
-        b.sh(f"bridge fdb add {MAC_STATIC} dev ge9 master static")
+        b.sh(f"bridge fdb add {MAC_STATIC} dev {L0.s} master static")
         ln, s = fdb_line(b, MAC_STATIC), b.l2_lookup(vid, MAC_STATIC)
-        b.check("fdb static add -> L2X", bool(s) and s["STATIC_BIT"] == 1 and s["PORT_NUM"] == LP["ge9"] and not s["CPU"]
+        b.check("fdb static add -> L2X", bool(s) and s["STATIC_BIT"] == 1 and s["PORT_NUM"] == LP[L0.s] and not s["CPU"]
                 and ln is not None and "offload" in ln.split(), f"L2 {s}, fdb {ln!r}")
         # learning off: CML 0 + dynamic flush; on again
-        b.sh("echo 0 > /sys/class/net/ge8/brport/learning")
-        e, f = b.rmem("PORT_TAB", LP["ge8"])
+        b.sh(f"echo 0 > /sys/class/net/{L0.g}/brport/learning")
+        e, f = b.rmem("PORT_TAB", LP[L0.g])
         a = b.l2_lookup(vid, MAC_GE17)
         b.check("fdb learning off", field(e, *f["CML_FLAGS_NEW"]) == 0 and a is None, f"CML {field(e, *f['CML_FLAGS_NEW'])}, A {a}")
-        b.sh("echo 1 > /sys/class/net/ge8/brport/learning")
-        e, f = b.rmem("PORT_TAB", LP["ge8"])
+        b.sh(f"echo 1 > /sys/class/net/{L0.g}/brport/learning")
+        e, f = b.rmem("PORT_TAB", LP[L0.g])
         b.check("fdb learning on again", field(e, *f["CML_FLAGS_NEW"]) == 8)
-        rc_out = b.sh("echo 0 > /sys/class/net/ge8/brport/unicast_flood 2>&1; echo rc=$?; cat /sys/class/net/ge8/brport/unicast_flood",
+        rc_out = b.sh(f"echo 0 > /sys/class/net/{L0.g}/brport/unicast_flood 2>&1; echo rc=$?; cat /sys/class/net/{L0.g}/brport/unicast_flood",
                       check=False, quiet=True)
         b.check("fdb flood off refused", "rc=0" not in rc_out and rc_out.splitlines()[-1:] == ["1"], rc_out.replace("\n", " | "))
         b.sh("echo 1000 > /sys/class/net/brsw/bridge/ageing_time")
         v, f = b.rreg("L2_AGE_TIMER")
         b.check("fdb ageing 10 s", field([v & 0xffffffff], *f["AGE_VAL"]) == 10, f"L2_AGE_TIMER {v:#x}")
-        # one frame from MAC_LAT (DA = the static sink on ge9: the CPU never sees it, only HW learning reports it)
+        # one frame from MAC_LAT (DA = the static sink on ge15: the CPU never sees it, only HW learning reports it)
         tool_push(b)
         mon_start(b)
         sm.grace = sm.q.qsize() + 4    # queued samples cover the learning/flood steps: L2X flush walks (no loop in fdb)
-        t_lat = probe_latency(b, sm, ns, "ge17", "fdb")
+        t_lat = probe_latency(b, sm, ns, L0.o, "fdb")
         # A again (learning off flushed it), then silent: HW ageing must remove it from L2X and from the bridge
         b.sh(f"{ns} ping -c 2 -i 0.5 -W 1 {NET_BR} > {STATE}/ping 2>&1 & echo $! > {STATE}/ping.pid")
         sm.wait(PING2_S)
@@ -775,12 +776,12 @@ def step_fdb(b: Board) -> None:
         b.check("fdb HW ageing removes the probe MAC (bridge Deleted after its one frame)", age is not None and age <= AGE_WAIT_S,
                 f"{age:.2f} s after the frame (ageing 10 s, limit {AGE_WAIT_S:.2f} s): {ev[1].strip()!r}" if age is not None
                 else f"no Deleted line: {ev!r}")
-        # statics are not aged: user entry on ge9 + brsw host entry still in L2X and the bridge
+        # statics are not aged: user entry on ge15 + brsw host entry still in L2X and the bridge
         s, h = b.l2_lookup(vid, MAC_STATIC), b.l2_lookup(vid, brmac)
         ln = fdb_line(b, MAC_STATIC)
         b.check("fdb static entries unaffected by ageing", bool(s) and s["STATIC_BIT"] == 1 and bool(h) and h["STATIC_BIT"] == 1
                 and ln is not None and "static" in ln.split(), f"user {s}, host {h}, fdb {ln!r}")
-        b.sh(f"bridge fdb del {MAC_STATIC} dev ge9 master")
+        b.sh(f"bridge fdb del {MAC_STATIC} dev {L0.s} master")
         ln, s = fdb_line(b, MAC_STATIC), b.l2_lookup(vid, MAC_STATIC)
         b.check("fdb static del -> L2X gone", s is None and ln is None, f"L2 {s}, fdb {ln!r}")
         b.sh("echo 30000 > /sys/class/net/brsw/bridge/ageing_time")
@@ -992,9 +993,9 @@ def dmesg_t(b: Board, pat: str, after: float) -> tuple[float, str] | None:
 
 def step_linkdown(b: Board) -> None:
     """Carrier loss of a bridged port: its dynamic L2X entries leave the chip and the bridge, statics stay (#135)."""
-    log("=== linkdown: brld{ge8, ge9}, host A = ge17 in a netns; A learned on ge8, then ge8 loses carrier")
-    ports = ("ge8", "ge9")
-    precondition(b, ("ge8", "ge9", "ge17"))
+    log(f"=== linkdown: brld{{{L0.g}, {L0.s}}}, host A = {L0.o} in a netns; A learned on {L0.g}, then {L0.g} loses carrier")
+    ports = (L0.g, L0.s)
+    precondition(b, (L0.g, L0.s, L0.o))
     before = snapshot(b) if b.apply else []
     thermal(b, "before linkdown")
     vid, sm, ns = 4000, None, f"nsenter -t $(cat {STATE}/A.pid) -n"
@@ -1003,43 +1004,43 @@ def step_linkdown(b: Board) -> None:
         guard_start(b, ports, LD_DEADMAN_S)
         b.sh(f"mkfifo {STATE}/holdA; setsid unshare -n sh -c 'read x <> {STATE}/holdA' </dev/null >/dev/null 2>&1 & "
              f"echo $! > {STATE}/A.pid")
-        b.sh(f"ip link set ge17 down; ip link set ge17 netns $(cat {STATE}/A.pid); "
-             f"{ns} sh -c 'echo 1 > /proc/sys/net/ipv6/conf/ge17/disable_ipv6 2>/dev/null; ip link set lo up; ip link set ge17 up'")
+        b.sh(f"ip link set {L0.o} down; ip link set {L0.o} netns $(cat {STATE}/A.pid); "
+             f"{ns} sh -c 'echo 1 > /proc/sys/net/ipv6/conf/{L0.o}/disable_ipv6 2>/dev/null; ip link set lo up; ip link set {L0.o} up'")
         br_make(b, "brld", False)
-        b.sh("brctl addif brld ge8; brctl addif brld ge9")
+        b.sh(f"brctl addif brld {L0.g}; brctl addif brld {L0.s}")
         vid, _ = offload_info(b, "brld")
         if not b.apply:
             return
         sm = Sampler(ports, LD_DEADMAN_S)
         sm.next()
-        for how, down, up in (("far end ge17 admin down", f"{ns} ip link set ge17 down", f"{ns} ip link set ge17 up"),
-                              ("ge8 admin down", "ip link set ge8 down", "ip link set ge8 up")):
+        for how, down, up in ((f"far end {L0.o} admin down", f"{ns} ip link set {L0.o} down", f"{ns} ip link set {L0.o} up"),
+                              (f"{L0.g} admin down", f"ip link set {L0.g} down", f"ip link set {L0.g} up")):
             while True:
-                c = b.sh(f"{ns} ip -o link show ge17 | grep -c LOWER_UP; cat /sys/class/net/ge8/carrier", check=False, quiet=True).split()
+                c = b.sh(f"{ns} ip -o link show {L0.o} | grep -c LOWER_UP; cat /sys/class/net/{L0.g}/carrier", check=False, quiet=True).split()
                 el = sm.next()["t"] - sm.hist[0]["t"]
                 if c == ["1", "1"]:
                     break
                 if el > LD_DEADMAN_S / 2:
-                    raise Fail(f"no carrier ge17/ge8: {c}")
-            b.sh(f"bridge fdb replace {MAC_STATIC} dev ge9 master static")
-            burst(b, ns, "ge17", 1, MAC_LAT)
+                    raise Fail(f"no carrier {L0.o}/{L0.g}: {c}")
+            b.sh(f"bridge fdb replace {MAC_STATIC} dev {L0.s} master static")
+            burst(b, ns, L0.o, 1, MAC_LAT)
             el, ln = fdb_wait(b, sm, MAC_LAT, True, FIFO_WAIT_S, "brld")
             a = b.l2_lookup(vid, MAC_LAT)
-            b.check(f"linkdown [{how}] A learned on ge8 (L2X + bridge)", bool(a) and a["PORT_NUM"] == LP["ge8"] and
+            b.check(f"linkdown [{how}] A learned on {L0.g} (L2X + bridge)", bool(a) and a["PORT_NUM"] == LP[L0.g] and
                     not a["STATIC_BIT"] and ln is not None and "extern_learn" in ln.split(), f"L2 {a}, fdb {ln!r}")
             t_mark, t_cmd = (float(x) for x in b.sh(f"cut -d' ' -f1 /proc/uptime; {down}; cut -d' ' -f1 /proc/uptime").split()[-2:])
             el, ln = fdb_wait(b, sm, MAC_LAT, False, LD_WAIT_S, "brld")
-            car = b.sh("cat /sys/class/net/ge8/carrier", check=False, quiet=True)
+            car = b.sh(f"cat /sys/class/net/{L0.g}/carrier", check=False, quiet=True)
             a, s = b.l2_lookup(vid, MAC_LAT), b.l2_lookup(vid, MAC_STATIC)
-            dn = dmesg_t(b, "ge8: link down", t_mark)
-            fl = dmesg_t(b, "ge8: switchdev: L2 flush (dynamic)", t_mark)
-            lat = f"link down +{(dn[0] - t_mark) * 1000:.0f} ms, " if dn else "no 'ge8: link down' line, "
+            dn = dmesg_t(b, f"{L0.g}: link down", t_mark)
+            fl = dmesg_t(b, f"{L0.g}: switchdev: L2 flush (dynamic)", t_mark)
+            lat = f"link down +{(dn[0] - t_mark) * 1000:.0f} ms, " if dn else f"no '{L0.g}: link down' line, "
             lat += f"flush +{(fl[0] - t_mark) * 1000:.0f} ms: {fl[1].split('switchdev: ')[-1]!r}" if fl else "no flush line"
-            b.check(f"linkdown [{how}] ge8 carrier lost, A gone from L2X and the bridge, static kept", car != "1" and
+            b.check(f"linkdown [{how}] {L0.g} carrier lost, A gone from L2X and the bridge, static kept", car != "1" and
                     a is None and ln is None and bool(s) and s["STATIC_BIT"] == 1,
-                    f"ge8 carrier {car!r}, {lat} (command {(t_cmd - t_mark) * 1000:.0f} ms); L2 A {a}, fdb {ln!r}, static {s}")
+                    f"{L0.g} carrier {car!r}, {lat} (command {(t_cmd - t_mark) * 1000:.0f} ms); L2 A {a}, fdb {ln!r}, static {s}")
             b.sh(up)
-            sm.grace = sm.q.qsize() + 4    # copper bring-up of ge8/ge17 (MIIM + S-channel busy-wait); no loop possible, pps guard stays
+            sm.grace = sm.q.qsize() + 4    # copper bring-up of ge16/ge17 (MIIM + S-channel busy-wait); no loop possible, pps guard stays
         sm.next()
     finally:
         if sm:
@@ -1115,16 +1116,16 @@ def ping_tagged(b: Board, sm: "Sampler | None", ns: str, ip: str, name: str, dev
     if not b.apply:
         return True
     dr, dt = int(r1[0]) - int(r0[0]), int(r1[1]) - int(r0[1])
-    return b.check(name, dr >= 1 and dt >= 1, f"{dev} rx +{dr}, tx +{dt} (want >= 1 each; no reply reaches A: ge17 filters tagged VIDs)")
+    return b.check(name, dr >= 1 and dt >= 1, f"{dev} rx +{dr}, tx +{dt} (want >= 1 each; no reply reaches A: {L0.o} filters tagged VIDs)")
 
 
 def check_aware(b: Board, tag: str, stg: int, sm: "Sampler | None" = None) -> None:
-    """ASIC state of brv: VLAN 1 {CPU, ge8} UT ge8, VLAN 10 {CPU, ge8, ge9} tagged, VLAN 20 {CPU, ge9}; FID = VID; STG = stg."""
+    """ASIC state of brv: VLAN 1 {CPU, ge16} UT ge16, VLAN 10 {CPU, ge16, ge15} tagged, VLAN 20 {CPU, ge15}; FID = VID; STG = stg."""
     if not b.apply:
         return
     if sm:
         sm.grace = sm.q.qsize() + 6    # ~15 ssh S-channel reads: dropbear + schan load, no loop possible; pps guard stays
-    lp8, lp9 = LP["ge8"], LP["ge9"]
+    lp8, lp9 = LP[L0.g], LP[L0.s]
     want = {1: (1 | 1 << lp8, 1 << lp8), VID_T: (1 | 1 << lp8 | 1 << lp9, 0), VID_X: (1 | 1 << lp9, 0)}
     for v, (pb, ut) in want.items():
         e, f = b.rmem("VLAN_TAB", v)
@@ -1134,13 +1135,13 @@ def check_aware(b: Board, tag: str, stg: int, sm: "Sampler | None" = None) -> No
         b.check(f"vlan [{tag}] ASIC VLAN {v}", got == (1, pb, v, stg, pb, ut, stg),
                 f"VALID {got[0]} PORT {got[1]:#x} FID {got[2]} STG {got[3]}; EGR PORT {got[4]:#x} UT {got[5]:#x} STG {got[6]} "
                 f"(want PORT {pb:#x} UT {ut:#x} FID {v} STG {stg}; CPU tagged)")
-    for p, vid, cml in (("ge8", 1, 8), ("ge9", PVID["ge9"], 8), ("ge17", PVID["ge17"], 0)):
+    for p, vid, cml in ((L0.g, 1, 8), (L0.s, PVID[L0.s], 8), (L0.o, PVID[L0.o], 0)):
         e, f = b.rmem("PORT_TAB", LP[p])
         got = (field(e, *f["PORT_VID"]), field(e, *f["CML_FLAGS_NEW"]), field(e, *f["EN_IFILTER"]))
         b.check(f"vlan [{tag}] PORT_TAB {p}", got == (vid, cml, 1), f"PORT_VID/CML/EN_IFILTER {got} (want {(vid, cml, 1)}; "
-                "ge9 has no PVID: its private VLAN)")
-    st = (stg_state(b, stg, "ge8"), stg_state(b, stg, "ge9"))
-    b.check(f"vlan [{tag}] STG {stg} states", st == (3, 0), f"ge8 {st[0]} (want 3, forwarding), ge9 {st[1]} (want 0, no carrier)")
+                f"{L0.s} has no PVID: its private VLAN)")
+    st = (stg_state(b, stg, L0.g), stg_state(b, stg, L0.s))
+    b.check(f"vlan [{tag}] STG {stg} states", st == (3, 0), f"{L0.g} {st[0]} (want 3, forwarding), {L0.s} {st[1]} (want 0, no carrier)")
 
 
 def l2_on(a: dict | None, port: str, static: bool) -> bool:
@@ -1149,9 +1150,9 @@ def l2_on(a: dict | None, port: str, static: bool) -> bool:
 
 def step_vlan(b: Board) -> None:
     """VLAN-aware bridge offload (#57): per-VID ASIC VLANs, PVID, tagging, ingress filters, FDB per VID, vlan_filtering toggle."""
-    log(f"=== vlan: brv{{ge8, ge9}} vlan_filtering 1; host A = ge17 in a netns (private); VIDs 1 (ge8 PVID), {VID_T}, {VID_X}")
-    ports = ("ge8", "ge9")
-    precondition(b, ("ge8", "ge9", "ge17"))
+    log(f"=== vlan: brv{{{L0.g}, {L0.s}}} vlan_filtering 1; host A = {L0.o} in a netns (private); VIDs 1 ({L0.g} PVID), {VID_T}, {VID_X}")
+    ports = (L0.g, L0.s)
+    precondition(b, (L0.g, L0.s, L0.o))
     if b.apply and "ENSLAVED" in b.sh("test -e /sys/class/net/ge10/master && echo ENSLAVED; true", quiet=True):
         raise Fail("precondition: ge10 (second-bridge probe port) is enslaved")
     before = snapshot(b) if b.apply else []
@@ -1164,106 +1165,106 @@ def step_vlan(b: Board) -> None:
     pre = {p: (field(b.rmem("PORT_TAB", lp)[0], *ptf["EN_IFILTER"]), stg_state(b, stg_p, p)) for p, lp in LP.items()}
     log(f"  snapshot: VLAN_TAB[1] {words(v1[0])}, EGR_VLAN[1] {words(v1[1])}; private STG {stg_p}; "
         f"(EN_IFILTER, SP_TREE) {pre}")
-    if b.apply and not b.check("vlan EN_IFILTER 1 on ge8/ge9/ge17 before the step (driver probe, #144)",
+    if b.apply and not b.check(f"vlan EN_IFILTER 1 on {L0.g}/{L0.s}/{L0.o} before the step (driver probe, #144)",
                                all(v[0] == 1 for v in pre.values()), str(pre)):
-        raise Fail("ingress filter off on a test port: ge17 is the loop end, no tagged traffic")
+        raise Fail(f"ingress filter off on a test port: {L0.o} is the loop end, no tagged traffic")
     try:
         tool_push(b)
         guard_start(b, ports, VLAN_DEADMAN_S)
         b.sh(f"mkfifo {STATE}/holdA; setsid unshare -n sh -c 'read x <> {STATE}/holdA' </dev/null >/dev/null 2>&1 & "
              f"echo $! > {STATE}/A.pid")
         # A untagged only for now; IPv6 off everywhere: the probe windows count frames
-        b.sh(f"ip link set ge17 down; ip link set ge17 netns $(cat {STATE}/A.pid); "
-             f"{ns} sh -c 'for c in all default ge17; do echo 1 > /proc/sys/net/ipv6/conf/$c/disable_ipv6; done; "
-             f"ip link set lo up; ip link set ge17 up; ip addr add {NET_A}/24 dev ge17'")
+        b.sh(f"ip link set {L0.o} down; ip link set {L0.o} netns $(cat {STATE}/A.pid); "
+             f"{ns} sh -c 'for c in all default {L0.o}; do echo 1 > /proc/sys/net/ipv6/conf/$c/disable_ipv6; done; "
+             f"ip link set lo up; ip link set {L0.o} up; ip addr add {NET_A}/24 dev {L0.o}'")
         b.sh("brctl addbr brv; echo 1 > /sys/class/net/brv/bridge/vlan_filtering; "
              "echo 1 > /proc/sys/net/ipv6/conf/brv/disable_ipv6; ip link set brv up")
-        b.sh(f"ip addr add {NET_BR}/24 dev brv; brctl addif brv ge8; brctl addif brv ge9")
+        b.sh(f"ip addr add {NET_BR}/24 dev brv; brctl addif brv {L0.g}; brctl addif brv {L0.s}")
         stg = aware_stg(b, "brv")
         if b.apply:
-            e, f = b.rmem("PORT_TAB", LP["ge17"])
-            if not b.check("vlan ge17 EN_IFILTER still 1 with the bridge", field(e, *f["EN_IFILTER"]) == 1,
-                           f"PORT_TAB[{LP['ge17']}] {words(e)}"):
-                raise Fail("ge17 (loop end) has no ingress filter: no tagged frame towards the cable")
-        b.sh(f"bridge vlan add dev ge8 vid {VID_T}; bridge vlan del dev ge9 vid 1; bridge vlan add dev ge9 vid {VID_T}; "
-             f"bridge vlan add dev ge9 vid {VID_X}; bridge vlan add dev brv vid {VID_T} self")
+            e, f = b.rmem("PORT_TAB", LP[L0.o])
+            if not b.check(f"vlan {L0.o} EN_IFILTER still 1 with the bridge", field(e, *f["EN_IFILTER"]) == 1,
+                           f"PORT_TAB[{LP[L0.o]}] {words(e)}"):
+                raise Fail(f"{L0.o} (loop end) has no ingress filter: no tagged frame towards the cable")
+        b.sh(f"bridge vlan add dev {L0.g} vid {VID_T}; bridge vlan del dev {L0.s} vid 1; bridge vlan add dev {L0.s} vid {VID_T}; "
+             f"bridge vlan add dev {L0.s} vid {VID_X}; bridge vlan add dev brv vid {VID_T} self")
         if b.apply:
             sm = Sampler(ports, VLAN_DEADMAN_S)
             sm.next()
         while sm:    # ge17 went down/up for the netns move: carrier on both cable ends
-            c = b.sh(f"{ns} ip -o link show ge17 | grep -c LOWER_UP; cat /sys/class/net/ge8/carrier", check=False, quiet=True).split()
+            c = b.sh(f"{ns} ip -o link show {L0.o} | grep -c LOWER_UP; cat /sys/class/net/{L0.g}/carrier", check=False, quiet=True).split()
             el = sm.next()["t"] - sm.hist[0]["t"]
             if c == ["1", "1"]:
                 break
             if el > LINK_S:
-                raise Fail(f"no carrier ge17/ge8 {el:.1f} s after the move (limit {LINK_S} s): {c}")
+                raise Fail(f"no carrier {L0.o}/{L0.g} {el:.1f} s after the move (limit {LINK_S} s): {c}")
         brmac = b.sh("cat /sys/class/net/brv/address", quiet=True) if b.apply else "02:00:00:00:00:01"
-        # 1. private loop end filters: tagged frames out of ge8 (DA = brv MAC, a CPU entry: no flood even if leaked)
-        b.sh(f"ip link add link ge8 name ge8.{VID_T} type vlan id {VID_T}; "
-             f"echo 1 > /proc/sys/net/ipv6/conf/ge8.{VID_T}/disable_ipv6; ip link set ge8.{VID_T} up")
-        r0 = rx_ns(b, ns, "ge17")
-        b.sh(f"{TOOL} ge8 {IF_N} {MAC_IF} {brmac} {IF_PPS}")
+        # 1. private loop end filters: tagged frames out of ge16 (DA = brv MAC, a CPU entry: no flood even if leaked)
+        b.sh(f"ip link add link {L0.g} name {L0.g}.{VID_T} type vlan id {VID_T}; "
+             f"echo 1 > /proc/sys/net/ipv6/conf/{L0.g}.{VID_T}/disable_ipv6; ip link set {L0.g}.{VID_T} up")
+        r0 = rx_ns(b, ns, L0.o)
+        b.sh(f"{TOOL} {L0.g} {IF_N} {MAC_IF} {brmac} {IF_PPS}")
         tick(sm)
-        r1 = rx_ns(b, ns, "ge17")
-        b.sh(f"{TOOL} ge8.{VID_T} {IF_N} {MAC_IF} {brmac} {IF_PPS}")
+        r1 = rx_ns(b, ns, L0.o)
+        b.sh(f"{TOOL} {L0.g}.{VID_T} {IF_N} {MAC_IF} {brmac} {IF_PPS}")
         tick(sm)
-        r2 = rx_ns(b, ns, "ge17")
-        b.sh(f"ip link del ge8.{VID_T}")
-        if not b.check(f"vlan ge17 drops tagged VID {VID_T} (not a member), passes untagged", r1 - r0 >= IF_N and r2 - r1 <= IF_NOISE,
-                       f"ge17 rx: untagged {r1 - r0} (want >= {IF_N}), tagged {r2 - r1} (want <= {IF_NOISE})") and b.apply:
+        r2 = rx_ns(b, ns, L0.o)
+        b.sh(f"ip link del {L0.g}.{VID_T}")
+        if not b.check(f"vlan {L0.o} drops tagged VID {VID_T} (not a member), passes untagged", r1 - r0 >= IF_N and r2 - r1 <= IF_NOISE,
+                       f"{L0.o} rx: untagged {r1 - r0} (want >= {IF_N}), tagged {r2 - r1} (want <= {IF_NOISE})") and b.apply:
             raise Fail("tagged frames enter through the private loop end: no tagged bridge traffic")
         # 2. tagged host interfaces: ge17.10/.20 in the netns, brv.10 on the bridge
-        b.sh(f"{ns} sh -c 'for v in {VID_T} {VID_X}; do ip link add link ge17 name ge17.$v type vlan id $v; "
-             f"echo 1 > /proc/sys/net/ipv6/conf/ge17.$v/disable_ipv6; ip link set ge17.$v up; done; "
-             f"ip addr add {NET_TA}/24 dev ge17.{VID_T}'")
+        b.sh(f"{ns} sh -c 'for v in {VID_T} {VID_X}; do ip link add link {L0.o} name {L0.o}.$v type vlan id $v; "
+             f"echo 1 > /proc/sys/net/ipv6/conf/{L0.o}.$v/disable_ipv6; ip link set {L0.o}.$v up; done; "
+             f"ip addr add {NET_TA}/24 dev {L0.o}.{VID_T}'")
         b.sh(f"ip link add link brv name brv.{VID_T} type vlan id {VID_T}; echo 1 > /proc/sys/net/ipv6/conf/brv.{VID_T}/disable_ipv6; "
              f"ip addr add {NET_TBR}/24 dev brv.{VID_T}; ip link set brv.{VID_T} up")
         check_aware(b, "aware", stg, sm)
-        ping_ok(b, sm, ns, NET_BR, "vlan untagged ping A -> brv (VID 1 = ge8 PVID)")
-        ping_tagged(b, sm, ns, NET_TBR, f"vlan tagged ping A ge17.{VID_T} -> brv.{VID_T} (CPU RX tagged, SOBMH TX tagged)",
+        ping_ok(b, sm, ns, NET_BR, f"vlan untagged ping A -> brv (VID 1 = {L0.g} PVID)")
+        ping_tagged(b, sm, ns, NET_TBR, f"vlan tagged ping A {L0.o}.{VID_T} -> brv.{VID_T} (CPU RX tagged, SOBMH TX tagged)",
                     f"brv.{VID_T}")
         # 3. FDB per VID: A learned in both VIDs; bridge-local MAC -> CPU per VID; static per VID
         for v in (1, VID_T):
             a = b.l2_lookup(v, MAC_GE17)
             el, ln = fdb_wait(b, sm, MAC_GE17, True, FIFO_WAIT_S, "brv", v) if sm else (0.0, None)
-            b.check(f"vlan A learned in VID {v} on ge8 (L2X + bridge vlan {v})", l2_on(a, "ge8", False) and ln is not None
+            b.check(f"vlan A learned in VID {v} on {L0.g} (L2X + bridge vlan {v})", l2_on(a, L0.g, False) and ln is not None
                     and "extern_learn" in ln.split(), f"L2 {a}, fdb {ln!r} ({el:.1f} s)")
             h = b.l2_lookup(v, brmac)
             b.check(f"vlan host entry brv MAC VID {v} -> CPU", bool(h) and h["CPU"] == 1 and h["STATIC_BIT"] == 1, f"{brmac} {h}")
-        b.sh(f"bridge fdb add {MAC_STATIC} dev ge9 vlan {VID_T} master static")
+        b.sh(f"bridge fdb add {MAC_STATIC} dev {L0.s} vlan {VID_T} master static")
         s, s1, ln = b.l2_lookup(VID_T, MAC_STATIC), b.l2_lookup(1, MAC_STATIC), fdb_line(b, MAC_STATIC, "brv", VID_T)
-        b.check(f"vlan static VID {VID_T} on ge9 -> L2X (VID {VID_T} only)", l2_on(s, "ge9", True) and s1 is None and ln is not None
+        b.check(f"vlan static VID {VID_T} on {L0.s} -> L2X (VID {VID_T} only)", l2_on(s, L0.s, True) and s1 is None and ln is not None
                 and "offload" in ln.split(), f"L2 {VID_T} {s}, L2 1 {s1}, fdb {ln!r}")
-        # 4. ingress filter of a bridge port: VID 20 (ge9 only) from A into ge8 dropped; VID 10 control reaches the CPU
-        c0 = rx_root(b, "ge8")
-        b.sh(f"{ns} {TOOL} ge17.{VID_T} {IF_N} {MAC_IF} ff:ff:ff:ff:ff:ff {IF_PPS}")
+        # 4. ingress filter of a bridge port: VID 20 (ge15 only) from A into ge16 dropped; VID 10 control reaches the CPU
+        c0 = rx_root(b, L0.g)
+        b.sh(f"{ns} {TOOL} {L0.o}.{VID_T} {IF_N} {MAC_IF} ff:ff:ff:ff:ff:ff {IF_PPS}")
         tick(sm)
-        c1 = rx_root(b, "ge8")
-        b.sh(f"{ns} {TOOL} ge17.{VID_X} {IF_N} {MAC_IF} ff:ff:ff:ff:ff:ff {IF_PPS}")
+        c1 = rx_root(b, L0.g)
+        b.sh(f"{ns} {TOOL} {L0.o}.{VID_X} {IF_N} {MAC_IF} ff:ff:ff:ff:ff:ff {IF_PPS}")
         tick(sm)
-        c2 = rx_root(b, "ge8")
+        c2 = rx_root(b, L0.g)
         log(f"  L2X VID {VID_X} {MAC_IF} after the dropped frames: {b.l2_lookup(VID_X, MAC_IF)} (learn on drop: logged only)")
-        b.check(f"vlan ge8 ingress filter drops VID {VID_X}", c1 - c0 >= IF_N and c2 - c1 <= IF_NOISE,
-                f"ge8 rx: VID {VID_T} {c1 - c0} (want >= {IF_N}), VID {VID_X} {c2 - c1} (want <= {IF_NOISE})")
+        b.check(f"vlan {L0.g} ingress filter drops VID {VID_X}", c1 - c0 >= IF_N and c2 - c1 <= IF_NOISE,
+                f"{L0.g} rx: VID {VID_T} {c1 - c0} (want >= {IF_N}), VID {VID_X} {c2 - c1} (want <= {IF_NOISE})")
         # 5. PVID change: untagged from A lands in VID 10
-        b.sh(f"bridge vlan add dev ge8 vid {VID_T} pvid untagged")
-        e, f = b.rmem("PORT_TAB", LP["ge8"])
+        b.sh(f"bridge vlan add dev {L0.g} vid {VID_T} pvid untagged")
+        e, f = b.rmem("PORT_TAB", LP[L0.g])
         g, gf = b.rmem("EGR_VLAN", VID_T)
-        b.sh(f"{ns} {TOOL} ge17 1 {MAC_PV} {MAC_STATIC}")
+        b.sh(f"{ns} {TOOL} {L0.o} 1 {MAC_PV} {MAC_STATIC}")
         tick(sm)
         a10, a1 = b.l2_lookup(VID_T, MAC_PV), b.l2_lookup(1, MAC_PV)
-        b.check(f"vlan PVID {VID_T} on ge8", field(e, *f["PORT_VID"]) == VID_T and field(g, *gf["UT_BITMAP"]) >> LP["ge8"] & 1
-                and l2_on(a10, "ge8", False) and a1 is None,
+        b.check(f"vlan PVID {VID_T} on {L0.g}", field(e, *f["PORT_VID"]) == VID_T and field(g, *gf["UT_BITMAP"]) >> LP[L0.g] & 1
+                and l2_on(a10, L0.g, False) and a1 is None,
                 f"PORT_VID {field(e, *f['PORT_VID'])}, EGR_VLAN[{VID_T}] UT {field(g, *gf['UT_BITMAP']):#x}; untagged probe: "
                 f"L2 {VID_T} {a10}, L2 1 {a1}")
-        b.sh(f"bridge vlan add dev ge8 vid 1 pvid untagged; bridge vlan add dev ge8 vid {VID_T}")
-        e, f = b.rmem("PORT_TAB", LP["ge8"])
+        b.sh(f"bridge vlan add dev {L0.g} vid 1 pvid untagged; bridge vlan add dev {L0.g} vid {VID_T}")
+        e, f = b.rmem("PORT_TAB", LP[L0.g])
         g, gf = b.rmem("EGR_VLAN", VID_T)
         b.check("vlan PVID back to 1", field(e, *f["PORT_VID"]) == 1 and not field(g, *gf["UT_BITMAP"]),
                 f"PORT_VID {field(e, *f['PORT_VID'])}, EGR_VLAN[{VID_T}] UT {field(g, *gf['UT_BITMAP']):#x}")
         # 6. refusals: reserved VID; a second VLAN-aware bridge on unit 0 (ge10 has no cable)
         rv = RSVD_MIN + 8
-        out = b.sh(f"bridge vlan add dev ge8 vid {rv} 2>&1; echo rc=$?; bridge vlan show dev ge8", check=False)
+        out = b.sh(f"bridge vlan add dev {L0.g} vid {rv} 2>&1; echo rc=$?; bridge vlan show dev {L0.g}", check=False)
         b.check(f"vlan reserved VID {rv} refused", "rc=0" not in out
                 and not re.search(rf"\b{rv}\b", out.split("rc=")[-1]), out.replace("\n", " | "))
         out = b.sh("brctl addbr brv2; echo 1 > /sys/class/net/brv2/bridge/vlan_filtering; brctl addif brv2 ge10 2>&1; "
@@ -1279,7 +1280,7 @@ def step_vlan(b: Board) -> None:
         if b.apply:
             e, f = b.rmem("VLAN_TAB", slot)
             g, gf = b.rmem("EGR_VLAN", slot)
-            want = 1 | 1 << LP["ge8"] | 1 << LP["ge9"]
+            want = 1 | 1 << LP[L0.g] | 1 << LP[L0.s]
             gone = [v for v in (VID_T, VID_X) if field(b.rmem("VLAN_TAB", v)[0], *f["VALID"])]
             v1n = (b.rmem("VLAN_TAB", 1)[0], b.rmem("EGR_VLAN", 1)[0])
             pt = {p: field(b.rmem("PORT_TAB", LP[p])[0], *ptf["PORT_VID"]) for p in ports}
@@ -1303,11 +1304,11 @@ def step_vlan(b: Board) -> None:
         s = b.l2_lookup(VID_T, MAC_STATIC)
         if b.apply:
             e, f = b.rmem("VLAN_TAB", slot)
-            b.check(f"vlan [filtering 1 again] static VID {VID_T} back, slot VLAN {slot} released", l2_on(s, "ge9", True)
+            b.check(f"vlan [filtering 1 again] static VID {VID_T} back, slot VLAN {slot} released", l2_on(s, L0.s, True)
                     and not field(e, *f["VALID"]), f"L2 {s}, VLAN_TAB[{slot}] VALID {field(e, *f['VALID'])}")
         ping_ok(b, sm, ns, NET_BR, "vlan [filtering 1 again] untagged ping")
         ping_tagged(b, sm, ns, NET_TBR, f"vlan [filtering 1 again] tagged ping VID {VID_T}", f"brv.{VID_T}")
-        b.sh(f"bridge fdb del {MAC_STATIC} dev ge9 vlan {VID_T} master")
+        b.sh(f"bridge fdb del {MAC_STATIC} dev {L0.s} vlan {VID_T} master")
         if sm:
             sm.next()
     finally:
@@ -1328,8 +1329,8 @@ def step_vlan(b: Board) -> None:
 
 
 def step_stp(b: Board) -> None:
-    log("=== stp: brstp{ge8, ge17} = both ends of the loop cable, STP on before the joins (HW STG blocking)")
-    ports = ("ge8", "ge17")
+    log(f"=== stp: brstp{{{L0.g}, {L0.o}}} = both ends of the loop cable, STP on before the joins (HW STG blocking)")
+    ports = (L0.g, L0.o)
     precondition(b, ports)
     before = snapshot(b) if b.apply else []
     thermal(b, "before stp")
@@ -1340,7 +1341,7 @@ def step_stp(b: Board) -> None:
         if b.apply:
             sm = Sampler(ports)
             sm.next()
-        b.sh("brctl addif brstp ge8; brctl addif brstp ge17")
+        b.sh(f"brctl addif brstp {L0.g}; brctl addif brstp {L0.o}")
         vid, stg = offload_info(b, "brstp")
         if not b.apply:
             return

@@ -2,7 +2,7 @@
 """stp_loop_test — Linux bridge STP on a loop cable, through the CPU path (#57).
 
 Usage: stp_loop_test.py <u0|u1|all> [--apply]
-- u0 = ge8 + ge17 (front 8 <-> 17, unit 0), u1 = ge32 + ge41 (front 32 <-> 41, unit 1). Dry-run by default (prints commands).
+- u0 = ge16 + ge17 (front 16 <-> 17, unit 0), u1 = ge40 + ge41 (front 40 <-> 41, unit 1). Dry-run by default (prints commands).
 - Per pair: bridge `brstp`, kernel STP on and timers at the kernel minimum BEFORE any port joins, then both cable ends
   join. Pass = one port forwarding (3) and the other blocking (4) in /sys/class/net/brstp/brif/*/state, no storm, ge1
   never a bridge port; then teardown (bridge deleted, ports' admin state/addresses/master = pre-test).

@@ -13,7 +13,16 @@ import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass, field
+from typing import NamedTuple
 from _cli import help_guard  # noqa: E402
+
+
+class Loop(NamedTuple):
+    unit: int
+    g: str   # GPHY end
+    s: str   # spare bridge member, no cable
+    o: str   # octal end
+
 
 CONF = ("C", "I")
 SDK_IPROC, SDK_CMIC = "sdk_iproc", "sdk_cmic"
@@ -327,7 +336,7 @@ class Db:
         return p.get("linux", "ge%d" % front)
 
     def port_of(self, netdev):
-        """Port record of a Linux netdev name (xe49, ge8)."""
+        """Port record of a Linux netdev name (xe49, ge16)."""
         for p in self.ports:
             if p["front"] and self.netdev(p["front"]) == netdev:
                 return p
@@ -376,6 +385,16 @@ class Db:
         """[(unit, GPHY-end front, octal-end front)] per loop cable, ordered by unit."""
         return sorted((p["unit"], p["front"], p["loop_peer"]) for p in self.ports
                       if "loop_peer" in p and p["phy"] == "gphy")
+
+    def loops(self):
+        """[Loop(unit, g, s, o)] netdev names per loop cable: GPHY end, spare (front - 1, no cable), octal end."""
+        out = []
+        for u, g, o in self.loop_pairs():
+            sp = self.port(g - 1)
+            if sp["unit"] != u or sp["phy"] != "gphy" or "loop_peer" in sp:
+                raise ValueError("loop spare front %d is not a free GPHY port on unit %d" % (g - 1, u))
+            out.append(Loop(u, self.netdev(g), self.netdev(g - 1), self.netdev(o)))
+        return out
 
     def higig(self, unit=0):
         """{logical: (phys, XLPORT1 lane)} of the internal HiGig ports."""

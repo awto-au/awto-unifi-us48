@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """pause_test: does a 1G ingress into a 100M egress make the switch send / honour pause frames? (#172)
 
-Usage: pause_test.py [MS [CELL [PKT]]]   (default 3000 ms flood; CELL/PKT = MMU IBPCELLSETLIMIT / IBPPKTSETLIMIT of ge8 for the run, restored after)
-- Unit 0: temporary bridge ge8 + ge3 (STP off), ge3 forced to 10/100 advertise, unknown-unicast flood from ge17 (loop-cable partner of ge8, unbridged).
-- Reports per run: frames sent, ge3 GTPKT, MMU egress drops of ge3, pause frames (ethtool -S tx_pause ge8, rx_pause ge17), ge17 TX stalls.
+Usage: pause_test.py [MS [CELL [PKT]]]   (default 3000 ms flood; CELL/PKT = MMU IBPCELLSETLIMIT / IBPPKTSETLIMIT of ge16 for the run, restored after)
+- Unit 0: temporary bridge ge16 + ge3 (STP off), ge3 forced to 10/100 advertise, unknown-unicast flood from ge17 (loop-cable partner of ge16, unbridged).
+- Reports per run: frames sent, ge3 GTPKT, MMU egress drops of ge3, pause frames (ethtool -S tx_pause ge16, rx_pause ge17), ge17 TX stalls.
 - Always: bridge removed, ge3 back to full autoneg, /tmp/pktblast removed. Log: tmp/logs/pause_test.log.
 """
 import os
@@ -17,12 +17,15 @@ from _cli import help_guard  # noqa: E402
 help_guard(__doc__)
 import _board  # noqa: E402
 import egress_counters  # noqa: E402
+import hwdb  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 LOG = ROOT / "tmp/logs/pause_test.log"
-IN, OUT, SRC = 8, 3, 17
+_DB = hwdb.lite()
+_, IN, SRC = _DB.loop_pairs()[0]   # unit 0 loop cable: GPHY end, octal end (fronts)
+OUT = 3
 MMU, IBP_CELL, IBP_PKT = 12, 0x200, 0x0
-PORTS = range(2, 29) if os.environ.get("PAUSE_ALL") else [9]  # ge8 = logical 9 on unit 0; PAUSE_ALL = every front lport
+PORTS = range(2, 29) if os.environ.get("PAUSE_ALL") else [_DB.port(IN)["logical"]]  # logical port of the GPHY end; PAUSE_ALL = every front lport
 FRAME = 1000
 
 

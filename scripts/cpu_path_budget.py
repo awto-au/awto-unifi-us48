@@ -2,7 +2,7 @@
 """cpu_path_budget: CPU packet-path cost budget for the CMIC DMA ports (#203).
 
 Usage: scripts/cpu_path_budget.py ops                  per-op costs (us48_costbench.ko: syncs, uncached/AXI/PCIe reads, copies)
-       scripts/cpu_path_budget.py blast [--ms 2000]   raw-frame pps, 60 B and 1514 B, unit 0 (ge8->ge17) and unit 1 (ge41->ge32)
+       scripts/cpu_path_budget.py blast [--ms 2000]   raw-frame pps, 60 B and 1514 B, unit 0 (ge16->ge17) and unit 1 (ge41->ge40)
        scripts/cpu_path_budget.py tcp [--mb 20]       TCP over the same loops (receiver in a netns), with the CPU split
        scripts/cpu_path_budget.py lo [--mb 20]        same dd | nc over a netns loopback, MTU 1500, offloads off (stack + tools, no driver)
 - blast/tcp per run: pps/Mb/s, /proc/stat split (user/sys/irq/softirq/idle %), NET_RX/NET_TX softirq and us48-cmic-dma

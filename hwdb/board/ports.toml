@@ -116,7 +116,6 @@ conf = "I"
 [[port]]
 front = 8
 id = "f8"
-loop_peer = 17  # bench patch cable, same chip (docs/port-map.md); scripts/cabling.json holds the link state
 label = "RJ45 8"
 unit = 0
 logical = 9
@@ -237,6 +236,7 @@ conf = "I"
 [[port]]
 front = 16
 id = "f16"
+loop_peer = 17  # bench patch cable, same chip (docs/port-map.md); scripts/cabling.json holds the link state
 label = "RJ45 16"
 unit = 0
 logical = 17
@@ -252,7 +252,7 @@ conf = "I"
 [[port]]
 front = 17
 id = "f17"
-loop_peer = 8
+loop_peer = 16
 label = "RJ45 17"
 unit = 0
 logical = 18
@@ -478,7 +478,6 @@ conf = "I"
 [[port]]
 front = 32
 id = "f32"
-loop_peer = 41
 label = "RJ45 32"
 unit = 1
 logical = 9
@@ -599,6 +598,7 @@ conf = "I"
 [[port]]
 front = 40
 id = "f40"
+loop_peer = 41
 label = "RJ45 40"
 unit = 1
 logical = 17
@@ -615,7 +615,7 @@ conf = "I"
 [[port]]
 front = 41
 id = "f41"
-loop_peer = 32
+loop_peer = 40
 label = "RJ45 41"
 unit = 1
 logical = 18

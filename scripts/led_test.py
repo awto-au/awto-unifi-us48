@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """led_test: board checks for the reset button, system LED and LEDUP port LEDs (docs/leds.md, #60, #14).
 
-Usage: led_test.py [STEP ...] [--apply] [--interactive] [--ports 1,8,17] [--host root@IP]
+Usage: led_test.py [STEP ...] [--apply] [--interactive] [--ports 1,16,17] [--host root@IP]
 - Dry-run by default: prints every board command and what Dan should see, runs nothing. --apply = ssh (scripts/_board.py).
 - --interactive: after each visual step wait for Enter (answer y/n/text, logged). Without it no step waits: visual
   steps set the state, read it back from sysfs, print the expected look and move on.
@@ -20,7 +20,7 @@ Usage: led_test.py [STEP ...] [--apply] [--interactive] [--ports 1,8,17] [--host
     briefly; only with --interactive (ge1 = management: the ssh session reconnects).
   - chain: only with --interactive: first the stock-derived format (2 bits, front order, 28 slots, LSB first); if Dan says no, tries nbits 1/2/4 x order front/rfront/phys/rphys x pol 0/full with all cells on,
     Dan says which combination lights the panel correctly; writes nothing permanent (module reload resets).
-  - links: loop cables 8<->17 (unit 0) and 32<->41 (unit 1): admin up, carrier within 5 s, `ports` link_mbps and CTL
+  - links: loop cables 16<->17 (unit 0) and 40<->41 (unit 1): admin up, carrier within 5 s, `ports` link_mbps and CTL
     value; IPv6 multicast ping for activity; admin state restored as found. ge1 (management) is never touched.
   - latch: error latch with reason, pattern write refused (EBUSY), clear releases.
   - final: clear -> state hw.

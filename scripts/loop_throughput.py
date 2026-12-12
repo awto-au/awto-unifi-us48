@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""loop_throughput: TCP rate over the ge8 <-> ge17 loop cable, both ends on the board (CPU-path bench for #170/#174).
+"""loop_throughput: TCP rate over the ge16 <-> ge17 loop cable, both ends on the board (CPU-path bench for #170/#174).
 
-Usage: scripts/loop_throughput.py [--mb 50] [--tx ge8] [--rx ge17]
+Usage: scripts/loop_throughput.py [--mb 50] [--tx ge16] [--rx ge17]
 - Receiver in a netns (as frame_size_test: unshare + nsenter), `nc -l` there; sender `dd | nc` in the root ns. Both ends load the same A9, so the number is
   the CPU-path rate of RX + TX together. Prints MB, seconds, Mb/s, DMA interrupt counts before/after and `top` idle.
 - Needs the loop cable, both ports free (not in a bridge). Restores everything. Limit 60 s per run (50 MB at 100 Mb/s = 4 s, 15x); expiry = FAIL.
