@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""xunit_throughput: TCP rate + CPU load across the two switch units through br0 (#57 stage 2 bench).
+"""xunit_throughput: TCP rate + CPU load across the two switch units through a bridge (#57 stage 2, #200, #201).
 
 Usage: scripts/xunit_throughput.py [--mb 20] [--runs 3]
-- Path: netns hA on ge8 (unit 0) -> loop cable -> ge17 (br0, unit 0) -> br0 -> ge41 (br0, unit 1) -> loop cable -> ge32 in
-  netns hB (unit 1). ge8/ge32 leave br0 for the run; ge17/ge41 stay. Needs both loop cables (scripts/cabling.json) and br0.
-- Per run: Mb/s, CPU busy % (/proc/stat over the transfer), DMA irq deltas, ge17/ge41 netdev rx/tx packet deltas (CPU
-  path: the bridge ports see every frame; HiGig offload: ~0).
-- Then: hA/hB MACs each in br0's FDB once, on ge17/ge41 (each unit reports only its own ports' entries).
-- Restores ge8/ge32 into br0 (up) on exit, also after a failure. Refuses while tmp/board-busy-mgmt exists.
+- Path: netns hA on ge8 (unit 0) -> loop cable -> ge17 (unit 0) -> bridge brx -> ge41 (unit 1) -> loop cable -> ge32 in
+  netns hB (unit 1). brx (STP off) is made for the run with only ge17/ge41: no loop. Needs both loop cables (hwdb ports.toml).
+- Per run: Mb/s, CPU busy % (/proc/stat over the transfer), DMA irq deltas, ge17/ge41 CPU-path rx/tx deltas
+  (ethtool -S cpu_*; /proc/net/dev is the HW MIB since #220). CPU path: every frame; HiGig offload: ~0.
+- Then: hA/hB MACs each in brx's FDB once, on ge17/ge41 (each unit reports only its own ports' entries).
+- On exit, also after a failure: brx deleted, all four ports back in the root netns, admin up, unbridged (solo loop ends,
+  11098d1). Refuses while tmp/board-busy-mgmt exists or brx already exists.
 Log: tmp/logs/xunit_throughput.log
 """
 import argparse
@@ -32,8 +33,9 @@ ST = "/tmp/xut"
 NS = {n: f"nsenter -t $(cat {ST}/{n}.pid) -n" for n in ("A", "B")}
 # copper AN after a netns move (measured, #57) x 1.25 + 1 s ssh poll granularity; expiry = FAIL
 LINK_S = 6.5
-# br0 forward_delay 2 s (S06us48-bridge) x 2 (listening + learning) = 4 s, x 1.25; expiry = FAIL
-FWD_S = 5.0
+BR = "brx"
+# brx has STP off: forwarding as soon as a port has carrier; 1 s ssh poll granularity x 1.25; expiry = FAIL
+FWD_S = 1.25
 # transfer: --mb at 40 Mb/s (below the CPU-path rate in #57) + 1 s ssh, x 1.25; expiry = FAIL, logged
 XFER_S = lambda mb: (mb * 8 / 40 + 1) * 1.25  # noqa: E731
 
@@ -63,7 +65,8 @@ def wait(what, cmd, ok, limit):
 
 def setup():
     hold = "setsid unshare -n sh -c 'read x <> {st}/{n}.hold' </dev/null >/dev/null 2>&1 & echo $! > {st}/{n}.pid"
-    cmd = [f"mkdir -p {ST}", f"brctl delif br0 {A}", f"brctl delif br0 {B}"]
+    cmd = [f"mkdir -p {ST}", f"brctl addbr {BR}", f"brctl stp {BR} off", f"brctl addif {BR} {PA}", f"brctl addif {BR} {PB}",
+           f"ip link set {BR} up"]
     for n, port, ip in (("A", A, "10.48.57.1"), ("B", B, "10.48.57.2")):
         cmd += [f"rm -f {ST}/{n}.hold; mkfifo {ST}/{n}.hold", hold.format(st=ST, n=n), f"ip link set {port} down",
                 f"ip link set {port} netns $(cat {ST}/{n}.pid)",
@@ -72,7 +75,7 @@ def setup():
     dt = wait("carrier", f"{NS['A']} ip -o link show {A}; {NS['B']} ip -o link show {B}",
               lambda o: o.count("LOWER_UP") == 2, LINK_S)
     log(f"carrier {A}/{B} after {dt:.1f} s")
-    dt = wait("br0 forwarding", f"cat /sys/class/net/br0/brif/{PA}/state /sys/class/net/br0/brif/{PB}/state",
+    dt = wait(f"{BR} forwarding", f"cat /sys/class/net/{BR}/brif/{PA}/state /sys/class/net/{BR}/brif/{PB}/state",
               lambda o: o.split() == ["3", "3"], FWD_S)
     log(f"{PA}/{PB} forwarding after {dt:.1f} s")
     out = sh(f"{NS['A']} ping -c 3 -w 3 10.48.57.2 | tail -2")
@@ -85,13 +88,14 @@ def teardown():
     cmd = [f"{NS['A']} ip link set {A} netns 1", f"{NS['B']} ip link set {B} netns 1",
            f"kill $(cat {ST}/A.pid) $(cat {ST}/B.pid)", f"rm -f {ST}/*",
            f"ip addr flush dev {A}", f"ip addr flush dev {B}",
-           f"ip link set {A} up", f"ip link set {B} up", f"brctl addif br0 {A}", f"brctl addif br0 {B}"]
-    log("teardown: " + sh("; ".join(c + " 2>&1" for c in cmd) + "; bridge link | grep -cE ' ({A}|{B}):'"))
+           f"ip link set {BR} down", f"brctl delbr {BR}", f"ip link set {A} up", f"ip link set {B} up",
+           f"ip link set {PA} up", f"ip link set {PB} up"]
+    log("teardown: " + sh("; ".join(c + " 2>&1" for c in cmd) + f"; ls /sys/class/net | grep -c '^{BR}$'"))
 
 
 SNAP = ("cat /proc/stat | head -1; grep us48-cmic-dma /proc/interrupts | tr -s ' ' | cut -d' ' -f3 | tr '\\n' ' '; echo; "
-        f"cat /sys/class/net/{PA}/statistics/rx_packets /sys/class/net/{PA}/statistics/tx_packets "
-        f"/sys/class/net/{PB}/statistics/rx_packets /sys/class/net/{PB}/statistics/tx_packets | tr '\\n' ' '")
+        + "; ".join(f"ethtool -S {p} | awk '/ cpu_rx_packets:/{{r=$2}} / cpu_tx_packets:/{{t=$2}} END{{printf r+0\" \"t+0\" \"}}'"
+                    for p in (PA, PB)))
 
 
 def snap(text):
@@ -122,15 +126,15 @@ def run(mb):
 
 
 def learn_check():
-    """Each end's MAC in br0's FDB once, on its own cable end (extern_learn from that unit); PASS/FAIL logged, False = FAIL."""
+    """Each end's MAC in brx's FDB once, on its own cable end (extern_learn from that unit); PASS/FAIL logged, False = FAIL."""
     # /sys under nsenter -n still shows the root ns (sysfs mounted there): MAC from ip link
     macs = {n: sh(f"{NS[n]} ip -o link show {port} | sed -n 's/.*link\\/ether \\([0-9a-f:]*\\).*/\\1/p'")
             for n, port in (("A", A), ("B", B))}
-    fdb = sh("bridge fdb show br br0")
+    fdb = sh(f"bridge fdb show br {BR}")
     ok = True
     for n, want in (("A", PA), ("B", PB)):
         # bridge entries only; the driver's own L2X dump (`self`) repeats each one
-        lines = [ln for ln in fdb.splitlines() if ln.startswith(macs[n]) and "master br0" in ln]
+        lines = [ln for ln in fdb.splitlines() if ln.startswith(macs[n]) and f"master {BR}" in ln]
         good = len(lines) == 1 and f"dev {want} " in lines[0]
         ok &= good
         log(f"{'PASS' if good else 'FAIL'} learn h{n} {macs[n]}: want once on {want}: {lines}")
@@ -145,7 +149,10 @@ def main():
     if LOCK.exists():
         log(f"STOP: {LOCK} exists (board busy)")
         return 1
-    log(f"=== xunit_throughput {a.mb} MB x {a.runs}: {A}(hA) -> {PA} -br0-> {PB} -> {B}(hB); "
+    if sh(f"ls /sys/class/net | grep -c '^{BR}$'") != "0":
+        log(f"STOP: {BR} already exists (another run, or left over): not touching it")
+        return 1
+    log(f"=== xunit_throughput {a.mb} MB x {a.runs}: {A}(hA) -> {PA} -{BR}-> {PB} -> {B}(hB); "
         + sh("uname -v; cat /sys/module/us48_cmic/parameters/switchdev").replace("\n", " "))
     rc = 0
     try:
