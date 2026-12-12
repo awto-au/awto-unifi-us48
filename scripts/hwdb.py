@@ -24,6 +24,13 @@ class Loop(NamedTuple):
     o: str   # octal end
 
 
+class XLoop(NamedTuple):
+    unit_a: int
+    a: str    # netdev, lower front
+    unit_b: int
+    b: str    # netdev, higher front
+
+
 CONF = ("C", "I")
 SDK_IPROC, SDK_CMIC = "sdk_iproc", "sdk_cmic"
 
@@ -396,6 +403,15 @@ class Db:
             out.append(Loop(u, self.netdev(g), self.netdev(g - 1), self.netdev(o)))
         return out
 
+    def xloop(self):
+        """[XLoop(unit_a, netdev_a, unit_b, netdev_b)] per cross-unit cable, lower front first."""
+        out = []
+        for p in sorted(self.ports, key=lambda p: p["front"]):
+            q = self.port(p["xloop_peer"]) if "xloop_peer" in p else None
+            if q and p["front"] < q["front"]:
+                out.append(XLoop(p["unit"], self.netdev(p["front"]), q["unit"], self.netdev(q["front"])))
+        return out
+
     def higig(self, unit=0):
         """{logical: (phys, XLPORT1 lane)} of the internal HiGig ports."""
         return {p["logical"]: (p["phys"], int(re.search(r"XLPORT1 port (\d)", p["lane"]).group(1)))
@@ -510,6 +526,14 @@ class Db:
                     err.append("port %s: %s must be a bool on an xe port" % (p["front"], k))
             if "speed_cap" in p and (p["speed_cap"] not in (1000, 10000) or "linux" not in p or p["phy"] != "none"):
                 err.append("port %s: speed_cap must be 1000 or 10000 on an xe port" % p["front"])
+            if "xloop_peer" in p:
+                q = self.port(p["xloop_peer"])
+                if q.get("xloop_peer") != p["front"]:
+                    err.append("port %s: xloop_peer %s is not reciprocal" % (p["front"], p["xloop_peer"]))
+                if q["unit"] == p["unit"]:
+                    err.append("port %s: xloop_peer %s is on the same unit" % (p["front"], p["xloop_peer"]))
+                if "loop_peer" in p:
+                    err.append("port %s: has both loop_peer and xloop_peer" % p["front"])
             if "loop_peer" in p and self.port(p["loop_peer"]).get("loop_peer") != p["front"]:
                 err.append("port %s: loop_peer %s is not reciprocal" % (p["front"], p["loop_peer"]))
         return err

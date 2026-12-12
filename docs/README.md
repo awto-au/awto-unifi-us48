@@ -45,6 +45,7 @@
 ## Switch driver and forwarding
 
 - [switchdev.md](switchdev.md): switchdev L2 offload in `us48_cmic`
+- [xloop.md](xloop.md): cross-unit bench cable front 24 <-> 25 and `scripts/xloop_test.py`
 - [port-stats.md](port-stats.md): hardware port counters (stats64, `ethtool -S`) in `us48_cmic`
 - [ser.md](ser.md): table parity/ECC error detection, counters, test injection (#219)
 - [linkscan.md](linkscan.md): CMIC hardware linkscan for copper ports, `linkscan=` modes, physical-port indexing (#227)

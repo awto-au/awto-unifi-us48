@@ -1,5 +1,5 @@
 # Front-panel port map: one [[port]] per front port 1-52 plus internal HiGig 28/29 on both chips (front = 0).
-# Fields: front, loop_peer (front on the other end of a loop cable), role (management|unit1_probe), id, label, unit, logical, phys, phy (gphy|octal|none|higig), phy_bus, phy_addr, lane, sdk, linux, src, conf.
+# Fields: front, loop_peer (front on the other end of a same-chip loop cable), xloop_peer (other end of a cross-unit cable, different unit), role (management|unit1_probe), id, label, unit, logical, phys, phy (gphy|octal|none|higig), phy_bus, phy_addr, lane, sdk, linux, src, conf.
 # xe fronts 49-52 only: tx_polarity / rx_polarity (bool, default false) = invert that TSC lane's TX / RX (generated as .tx_pol/.rx_pol in us48_ports.h).
 # xe fronts only: speed_cap (Mb/s, optional) = cage rated speed, below the 10G default; 1000 = 1000BASE-X (generated as .max_speed, #78).
 # Top level: mac_prefix (driver MAC = prefix:<front hex>, generated into us48_ports.h).
@@ -358,6 +358,7 @@ conf = "I"
 [[port]]
 front = 24
 id = "f24"
+xloop_peer = 25  # bench patch cable between the two chips (docs/xloop.md); scripts/cabling.json holds the link state
 label = "RJ45 24"
 unit = 0
 logical = 25
@@ -373,6 +374,7 @@ conf = "I"
 [[port]]
 front = 25
 id = "f25"
+xloop_peer = 24
 label = "RJ45 25"
 unit = 1
 logical = 2

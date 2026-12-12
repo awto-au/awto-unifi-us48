@@ -24,6 +24,20 @@
       "link": "link not yet verified after move"
     },
     {
+      "label": "RJ45 24",
+      "front": 24,
+      "module": null,
+      "far_end": "RJ45 25 (cross-unit patch cable, unit 0 octal PHY to unit 1 GPHY)",
+      "link": "cable added 2026-12-12, link not yet verified"
+    },
+    {
+      "label": "RJ45 25",
+      "front": 25,
+      "module": null,
+      "far_end": "RJ45 24 (cross-unit patch cable)",
+      "link": "link not yet verified"
+    },
+    {
       "label": "RJ45 40",
       "front": 40,
       "module": null,

@@ -32,8 +32,8 @@ Detail and evidence: [board.md](board.md) (Port map, SFP ports 49-52), [driver-i
 | 21 | RJ45 21 | unit 0 (BCM53344, host SoC) | 22 | 22 | octal PHY, ext bus 0 `0x18` | QSGMII2 lane 4 | `ge20` |  |  | I |
 | 22 | RJ45 22 | unit 0 (BCM53344, host SoC) | 23 | 23 | octal PHY, ext bus 0 `0x19` | QSGMII2 lane 5 | `ge21` |  |  | I |
 | 23 | RJ45 23 | unit 0 (BCM53344, host SoC) | 24 | 24 | octal PHY, ext bus 0 `0x1a` | QSGMII2 lane 6 | `ge22` |  |  | I |
-| 24 | RJ45 24 | unit 0 (BCM53344, host SoC) | 25 | 25 | octal PHY, ext bus 0 `0x1b` | QSGMII2 lane 7 | `ge23` |  |  | I |
-| 25 | RJ45 25 | unit 1 (BCM53346, PCIe) | 2 | 9 | integrated GPHY, int bus 0 addr 9 | QSGMII0 lane 7 | `ge0` |  |  | I |
+| 24 | RJ45 24 | unit 0 (BCM53344, host SoC) | 25 | 25 | octal PHY, ext bus 0 `0x1b` | QSGMII2 lane 7 | `ge23` |  | cross-unit cable to front 25 | I |
+| 25 | RJ45 25 | unit 1 (BCM53346, PCIe) | 2 | 9 | integrated GPHY, int bus 0 addr 9 | QSGMII0 lane 7 | `ge0` |  | cross-unit cable to front 24 | I |
 | 26 | RJ45 26 | unit 1 (BCM53346, PCIe) | 3 | 8 | integrated GPHY, int bus 0 addr 8 | QSGMII0 lane 6 | `ge1` |  |  | I |
 | 27 | RJ45 27 | unit 1 (BCM53346, PCIe) | 4 | 7 | integrated GPHY, int bus 0 addr 7 | QSGMII0 lane 5 | `ge2` |  |  | I |
 | 28 | RJ45 28 | unit 1 (BCM53346, PCIe) | 5 | 6 | integrated GPHY, int bus 0 addr 6 | QSGMII0 lane 4 | `ge3` |  |  | I |

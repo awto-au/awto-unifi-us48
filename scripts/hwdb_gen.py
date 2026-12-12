@@ -301,8 +301,8 @@ def gen_cabling(db):
         lan = db.sw1_peer(e["front"])
         if lan:
             e["far_end"] = "sw1 " + lan
-        elif "loop_peer" in p:
-            want = db.port(p["loop_peer"])["label"]
+        elif "loop_peer" in p or "xloop_peer" in p:
+            want = db.port(p.get("loop_peer") or p["xloop_peer"])["label"]
             if want not in (e["far_end"] or ""):
                 raise SystemExit("cabling.json front %d: far_end %r does not name %r (ports.toml)" % (e["front"], e["far_end"], want))
     put(path, json.dumps(d, indent=2, ensure_ascii=False) + "\n")
@@ -315,6 +315,8 @@ def cable_cell(db, p):
         c.append("management uplink (sw1 %s)" % lan if lan else "management uplink (sw1)")
     if "loop_peer" in p:
         c.append("loop cable to front %d" % p["loop_peer"])
+    if "xloop_peer" in p:
+        c.append("cross-unit cable to front %d" % p["xloop_peer"])
     if lan and p.get("role") != "management":
         c.append("sw1 %s" % lan)
     return ", ".join(c)
