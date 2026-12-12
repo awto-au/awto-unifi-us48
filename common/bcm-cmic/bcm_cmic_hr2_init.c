@@ -29,10 +29,28 @@ static void wr(struct bcm_cmic_unit *u, u32 off, u32 v) { writel(v, u->base + of
  */
 unsigned int bcm_hr2_init_gaps;
 #define ENTRY_IS_DELAY(h)	(((h) >> 24) >= 0xfe)
+#define ENTRY_IS_HOOK(h)	(((h) >> 24) == 0xfd)	/* one word: C code replaces a stock phase (gen_bcm_hr2_init.py --skip-phases) */
+#define ENTRY_WORDS(h)		((ENTRY_IS_DELAY(h) || ENTRY_IS_HOOK(h)) ? 1 : 2 + ((h) & 0xff))
 static void init_delay(u32 h)
 {
 	if ((h >> 24) == 0xff || bcm_hr2_init_gaps)
 		mdelay(h & 0xffff);
+}
+
+enum { HOOK_A5, HOOK_A10 };	/* index in the marker = gen_bcm_hr2_init.py HOOKS */
+static int (*const hr2_hooks[])(struct bcm_cmic_unit *, const struct bcm_hr2_cfg *) = {
+	[HOOK_A5] = bcm_hr2_port_maps,
+	[HOOK_A10] = bcm_hr2_mmu_init,
+};
+
+/* Runs hook h; returns failed ops, adds the ops issued to *n. */
+static int run_hook(struct bcm_cmic_unit *u, u32 h, int *n)
+{
+	unsigned int idx = h & 0xffffff, before = bcm_hr2_sdk_ops;
+	int bad = idx < ARRAY_SIZE(hr2_hooks) ? hr2_hooks[idx](u, &bcm_hr2_u0_cfg) : 1;
+
+	*n += bcm_hr2_sdk_ops - before;
+	return bad;
 }
 
 static const u32 hr2_init[] = {
@@ -128,7 +146,7 @@ static size_t replay_entries(const u32 *tab, size_t len)
 	size_t i = 0, n = 0;
 
 	while (i < len) {
-		i += ENTRY_IS_DELAY(tab[i]) ? 1 : 2 + (tab[i] & 0xff);
+		i += ENTRY_WORDS(tab[i]);
 		n++;
 	}
 	return n;
@@ -156,6 +174,12 @@ static int replay(struct bcm_cmic_unit *u, const u32 *tab, size_t len, unsigned 
 		if (ENTRY_IS_DELAY(h)) {
 			if (cur >= first)
 				init_delay(h);
+			i++;
+			continue;
+		}
+		if (ENTRY_IS_HOOK(h)) {
+			if (cur >= first && (mask & BCM_HR2_INIT_ALL))
+				bad += run_hook(u, h, &n);
 			i++;
 			continue;
 		}
@@ -220,6 +244,12 @@ int bcm_hr2_u0_cold_init(struct bcm_cmic_unit *u, unsigned int mask, int *ops, i
 
 		if (ENTRY_IS_DELAY(h)) {
 			init_delay(h);
+			i++;
+			continue;
+		}
+		if (ENTRY_IS_HOOK(h)) {
+			if (mask & BCM_HR2_INIT_ALL)
+				bad += run_hook(u, h, &n);
 			i++;
 			continue;
 		}

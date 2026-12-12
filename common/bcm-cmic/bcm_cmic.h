@@ -178,6 +178,23 @@ int bcm_hr2_reg_cmp(struct bcm_cmic_unit *u, const u32 *img, u32 first, u32 last
 /* Replay stock write list entries [first, last] (entry ordinals incl. delays) of the categories in mask on the live chip; no init guard. */
 int bcm_hr2_u0_replay(struct bcm_cmic_unit *u, unsigned int mask, unsigned int first, unsigned int last, int *ops, int *errs);
 size_t bcm_hr2_u0_replay_entries(void);
+/*
+ * SDK-derived init (bcm_hr2_sdk_init.c, #233): C code in place of replayed stock phases, written like OpenBCM 6.5.16
+ * hurricane2.c from the board config. Each returns the number of failed S-channel ops (0 = ok);
+ * bcm_hr2_sdk_ops counts the ops issued (for the caller's totals).
+ */
+struct bcm_hr2_cfg {
+	const s8 *p2l;			/* physical -> logical port, -1 unused (SDK soc_hu2_get_port_mapping) */
+	unsigned int nphys;
+	u32 hg_pbmp;			/* logical ports in HiGig mode (SDK IS_HG_PORT) */
+	u16 xq_aging_ms[8];		/* SDK property mmu_xq_aging.cos<n>, 0 = aging off */
+};
+extern const struct bcm_hr2_cfg bcm_hr2_u0_cfg;
+extern unsigned int bcm_hr2_sdk_ops;
+/* A5: ING/EGR/MMU port number maps (soc_hu2_init_port_mapping). */
+int bcm_hr2_port_maps(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+/* A10: MMU thresholds, aging, CAM TM, port enable (soc_hurricane2_mmu_init after the TDM/MISCCONFIG part). */
+int bcm_hr2_mmu_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 /* Unit 1 (generated from the stock unit-1 trace): cold init = CMIC ring map/timeout/MIIM rate + the filtered write list. */
 int bcm_hr2_u1_cold_init(struct bcm_cmic_unit *u, unsigned int mask, int *ops, int *errs);
 /* Unit 1 TSC0 xe49/xe50 10G SFI bring-up after a chip reset (bcm_cmic_hr2_tsc.c): fw = microcode image (us48-tsc.bin). */

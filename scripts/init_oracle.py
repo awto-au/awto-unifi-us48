@@ -29,7 +29,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 WRITE = {0x0d: "R", 0x09: "M"}
 SEQ_LO = 1108            # gen_bcm_hr2_init.py: first write of the unit-0 trace
 MEM_SEQ_HI = 59000       # gen_bcm_hr2_init.py: tables after this are runtime churn
-DEFAULT_SRC = "common/bcm-cmic/bcm_cmic_hr2_init.c"
+DEFAULT_SRC = ["common/bcm-cmic/bcm_cmic_hr2_init.c", "common/bcm-cmic/bcm_hr2_sdk_init.c"]
 DEFAULT_MASK = 0x1015f   # BCM_HR2_INIT_ALL | BCM_HR2_INIT_FORCE
 # Same patterns as gen_bcm_hr2_init.py; kept in sync by tests (validate step), not imported (module-level argv parsing there).
 SKIP_NAME = re.compile(r"PARITY|ECC|INTR|BISR|^TOP_TS_PLL|^TOP_BS_PLL|BROAD_SYNC|LEDUP|EEE|DEBUG|MEMFAIL|TIMESYNC|"
@@ -340,7 +340,7 @@ def cmd_diff(a, ops, phases, namer, ph_ids):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("mode", choices=("stock", "ours", "diff"))
-    ap.add_argument("--src", nargs="+", default=[DEFAULT_SRC], help="C file(s) built with the mock")
+    ap.add_argument("--src", nargs="+", default=DEFAULT_SRC, help="C file(s) built with the mock")
     ap.add_argument("--entry", default="bcm_hr2_u0_cold_init")
     ap.add_argument("--mask", default=f"{DEFAULT_MASK:x}", help="hex mask passed to the entry")
     ap.add_argument("--preload", help="mock preload file (see tools/init_oracle_mock.c)")
