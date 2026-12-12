@@ -7,7 +7,7 @@ Usage: scripts/sfp_loop_test.py [--a 50] [--b 52] [--apply] [--sweep]
   Stable = carrier 1 on both and no 'Link is Down' in the last window.
 - --sweep (only if the baseline is not stable): tries every TX/RX polarity combination of both lanes
   (c011 bit 5 = TX, c021 bit 15 = RX; docs/driver-internals.md TSC, tmp/xe51-tx-analysis.md), stops at the first stable one.
-- Always: ports back to their original admin state and polarity bits restored (also on error). ge1/xe49 never touched.
+- Always: ports back to their original admin state and polarity bits restored (also on error).
 - Timing: derived constants DARK_S / SETTLE_S / WINDOW_S below (about 5 s per attempt).
 Log: tmp/logs/sfp_loop_test.log. Board address from _ipreg (US48_IP_US48_BOOT override).
 """
@@ -29,7 +29,7 @@ from lx import OPTS  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 LOG = ROOT / "tmp/logs/sfp_loop_test.log"
 XE = "/sys/module/us48_cmic_xe/parameters"
-NEVER = {49}
+NEVER = set()  # xe49 was the management path until ge1 took over; the lab file now protects no US-48 port
 LANE = {49: 0, 50: 2, 51: 0, 52: 2}
 
 
@@ -142,7 +142,7 @@ def main():
                     help="4 digits txA rxA txB rxB (e.g. 0011): fix that polarity, then vary xe<b> TX drive / FIR one at a time")
     a = ap.parse_args()
     if {a.a, a.b} & NEVER or a.a == a.b:
-        print("refusing: xe49 is the management path", file=sys.stderr)
+        print("refusing: pick two different ports", file=sys.stderr)
         return 2
     print(f"loop xe{a.a} (lane {LANE[a.a]}) <-> xe{a.b} (lane {LANE[a.b]}); sweep={a.sweep}")
     if not a.apply:
