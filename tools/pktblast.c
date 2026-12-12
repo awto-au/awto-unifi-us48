@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0+
 /*
  * pktblast: send raw frames on one netdev as fast as the CPU allows, for a fixed time (#203 CPU packet-path budget).
- * Usage: pktblast IF SIZE MS [bc]   (bc: destination ff:ff:ff:ff:ff:ff, for storm-control tests)
+ * Usage: pktblast IF SIZE MS [bc|mc]   (bc: destination ff:ff:ff:ff:ff:ff, mc: 01:00:5e:00:00:01 unknown multicast; for storm-control tests)
  * - Frames: SIZE bytes (60..1514, no FCS), dst 02:00:00:00:02:03 (unknown unicast), EtherType 0x88b5 (IEEE local
  *   experimental): a receiving port with no handler drops it right after the driver, so RX cost ~ driver + netif_receive.
  * - AF_PACKET + PACKET_QDISC_BYPASS: TX cost ~ syscall + driver xmit. Busy ring (ENOBUFS/EAGAIN) is counted and retried.
@@ -37,7 +37,7 @@ int main(int argc, char **argv)
 	double t0, t, ms;
 
 	if (argc < 4 || argc > 5 || (size = atoi(argv[2])) < 60 || size > 1514) {
-		fprintf(stderr, "usage: pktblast IF SIZE(60..1514) MS [bc]\n");
+		fprintf(stderr, "usage: pktblast IF SIZE(60..1514) MS [bc|mc]\n");
 		return 2;
 	}
 	ms = atof(argv[3]);
@@ -54,6 +54,8 @@ int main(int argc, char **argv)
 	}
 	if (argc == 5 && !strcmp(argv[4], "bc"))
 		memset(f, 0xff, 6);
+	else if (argc == 5 && !strcmp(argv[4], "mc"))
+		memcpy(f, "\x01\x00\x5e\x00\x00\x01", 6);
 	memcpy(f + 6, ifr.ifr_hwaddr.sa_data, 6);
 	f[12] = 0x88;
 	f[13] = 0xb5;

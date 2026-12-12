@@ -8,6 +8,7 @@ Usage: storm_probe.py FRONT_IN FRONT_OUT NIC|board:NETDEV [VARIANT...]   e.g. st
   D (B + bucket preset full), E (B + max refresh), F (B but BCAST meter index 1), G (byte mode, quantum 4000 = what the driver wrote on the board).
 - Board: $US48_SSH / _board; NIC needs SO_BINDTODEVICE (unprivileged on Linux >= 5.7). Log: tmp/logs/storm_probe.log.
 """
+import os
 import socket
 import sys
 import time
@@ -27,6 +28,7 @@ AUX2 = 0x2000100
 CFG_BASE, MAP, METERS = 0x38000200, 0x3A000100, 0x3C1C0000
 BCAST_EN, BYTE_MODE = 1 << 13, 1 << 12
 FLOOD_S, FLOOD_PAYLOAD = 2.0, 1000
+FLOOD_CLASS = os.environ.get("STORM_CLASS", "bc")  # bc | mc | dlf (dlf = pktblast default unknown unicast)
 
 
 def log(msg: str) -> None:
@@ -65,7 +67,7 @@ def netrx(front: int) -> int:
 
 def flood(nic: str) -> int:
     if nic.startswith("board:"):  # frames from a board netdev (loop-cable partner of FRONT_IN), /tmp/pktblast IF SIZE MS bc
-        rc, out = _board.ssh(f"/tmp/pktblast {nic[6:]} {FLOOD_PAYLOAD} {int(FLOOD_S * 1000)} bc", 15)
+        rc, out = _board.ssh(f"/tmp/pktblast {nic[6:]} {FLOOD_PAYLOAD} {int(FLOOD_S * 1000)} {"" if FLOOD_CLASS == "dlf" else FLOOD_CLASS}", 15)
         return int(out.split(" sent ")[1].split()[0])
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -79,6 +81,10 @@ def flood(nic: str) -> int:
 
 
 def setup(unit: int, lport: int, v: str, orig_cfg: int) -> None:
+    if v.startswith("R"):  # R<variant>: <variant>, then AUX_ARB_CONTROL_2.FP_REFRESH_ENABLE (bit 26) last: a live meter fails the write read-back
+        setup(unit, lport, v[1:], orig_cfg)
+        wr(unit, "wreg", AUX2, 1, [rd(unit, "rreg", AUX2, 1)[0] | 1 << 26])
+        return
     if v == "base":
         return
     cfg_addr = CFG_BASE + lport
