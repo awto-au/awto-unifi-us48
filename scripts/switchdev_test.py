@@ -260,7 +260,7 @@ def thermal(b: Board, when: str) -> None:
 
 def snapshot(b: Board, ports: tuple = tuple(LP)) -> list[str]:
     out = b.sh("; ".join(f"echo \"link {p} $(ip -o link show {p} | grep -c '[<,]UP[,>]') master=$(readlink "
-                         f"/sys/class/net/{p}/master)\"; ip -o addr show dev {p} | sed 's/^/addr /'" for p in ports), quiet=True)
+                         f"/sys/class/net/{p}/master)\"; ip -o addr show dev {p} | grep -v inet6 | sed 's/^/addr /'" for p in ports), quiet=True)
     return sorted(re.sub(r"\s+valid_lft.*", "", ln).replace(" tentative", "").strip() for ln in out.splitlines() if ln.strip())
 
 
