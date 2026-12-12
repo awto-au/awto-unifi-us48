@@ -17,11 +17,12 @@ Stock programs the meters at init and sets thresholds per interface from its con
 - Byte mode (stock init sets `BYTE_MODE`, quantum `0x100`): limit kbit/s = `REFRESHCOUNT * 64`, `REFRESHCOUNT` max `0x7ffff` (OpenBCM `rate.c`, "other TRX devices" branch).
 - Bucket size 4 = 1 MB (OpenBCM `_bcm_trx_rate_bucketSz_map`: 4K, 16K, 64K, 256K, 1M, 4M, 8M, 16M).
 - Classes metered: broadcast (meter 0), unknown multicast L2+IP (meter 2), DLF (meter 3). Known multicast (meter 1) stays unmetered: legitimate group traffic.
+- `AUX_ARB_CONTROL_2` bit 26 `FP_REFRESH_ENABLE` (IPIPE `0x02000100`) must be set or the meters never refresh and any enabled class drops everything. Unit 1 idles with it clear; `us48_storm_unit_init` sets it. Measured limits: [#221](https://github.com/awto-au/awto-unifi-us48/issues/221).
 - Applied to the front ports of both units. HiGig 28/29 are not metered: they carry the other unit's legitimate floods.
 
 ## Interface
 
-- Module param `us48_cmic.storm_ctl` (read at probe, 0444): percent of the port's rated line rate allowed per class. `0` = off. Default 50.
+- Module param `us48_cmic.storm_ctl` (read at probe, 0444): percent of the port's rated line rate allowed per class. `0` = off, the default (stock never enables a class).
 - Per port netdev sysfs (`/sys/class/net/<if>/`):
   - `storm_ctl` (rw): `"<bc> <umc> <dlf>"` kbit/s, `0` = class off; write `off` to clear all. Read returns the programmed limits.
   - `storm_meters` (ro): per class on/off, limit, `REFRESHCOUNT`, `BUCKETSIZE`, live `BUCKETCOUNT` (a bucket held near 0 = the meter is limiting now).
@@ -35,14 +36,11 @@ Stock programs the meters at init and sets thresholds per interface from its con
 
 - 1G port: 1,000,000 kbit/s = `REFRESHCOUNT` 15625; 50 % = 500,000 kbit/s = 7813 (rounded up).
 - 10G xe port: 10,000,000 kbit/s = 156250; 50 % = 78125. Both far below the 19-bit maximum (524287 = 33.5 Gbit/s).
-- 1G worst-case frame rate: 64 B + 20 B preamble/IPG = 84 B -> 1,488,095 pps; the 50 % default admits about 744k pps of one class.
+- 1G worst-case frame rate: 64 B + 20 B preamble/IPG = 84 B -> 1,488,095 pps; 50 % admits about 744k pps of one class.
 - Normal LAN broadcast and unknown-multicast load is kilobits to a few Mbit/s; DLF is the learning window of one flow (frames until the destination's first reply).
-- A sustained single class above half of line rate is a loop or flood, not traffic; the default cannot hit normal traffic and halves a one-port line-rate storm.
-- The percent is of the rated speed. A copper port linked at 100M with the default allows 500 Mbit/s, i.e. never limits: set `storm_ctl` per port for slower links.
-- Tighter, safe values are set per port from userspace; the default is only the backstop that `scripts/storm_watch.py` (relay cut) used to be the first line for.
+- The percent is of the rated speed. A copper port linked at 100M with `storm_ctl=50` allows 500 Mbit/s, i.e. never limits: set `storm_ctl` per port for slower links.
 
 ## Not done / unsourced
 
 - Drop counters: the debug-counter bit for "storm control drop" on HR2 is not in the repo or the fetched OpenBCM files (OpenBCM `stat.c` lists it for TD3 only, bit 84). `RDBGC*_SELECT` are left alone. Meanwhile `storm_meters` shows the live bucket.
-- Refresh timer and token arithmetic are OpenBCM generic-TRX values; not yet confirmed on the HR2 silicon (board test: refresh vs measured rate).
 - tc / devlink front end (see above).

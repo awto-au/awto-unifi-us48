@@ -12,11 +12,13 @@
 #include "us48_cmic.h"
 #include "bcm_cmic.h"
 
-static unsigned int storm_ctl = 50;
+static unsigned int storm_ctl;
 module_param(storm_ctl, uint, 0444);
-MODULE_PARM_DESC(storm_ctl, "storm control default: percent of port line rate allowed per class (BC, unknown MC, DLF); 0 = off (default 50)");
+MODULE_PARM_DESC(storm_ctl, "storm control default: percent of port line rate allowed per class (BC, unknown MC, DLF); 0 = off (default)");
 
 #define STORM_CFG(lp)		(0x38000200 + (lp))	/* STORM_CONTROL_METER_CONFIG, per port */
+#define STORM_AUX2		0x02000100		/* AUX_ARB_CONTROL_2: bit 26 FP_REFRESH_ENABLE, meters do not refresh without it */
+#define STORM_AUX2_REFRESH	BIT(26)
 #define STORM_MAP		0x3a000100		/* STORM_CONTROL_METER_MAPPING */
 #define STORM_METERS(i)		(0x3c1c0000 + (i))	/* FP_STORM_CONTROL_METERS, 2 words, index = lport * 4 + meter */
 #define STORM_NMETER		4
@@ -109,9 +111,18 @@ static void storm_defaults(const struct us48_port *p, u32 *kbps)
 
 void us48_storm_unit_init(struct us48_cmic *u)
 {
-	u32 map = STORM_MAP_VAL, kbps[ST_N];
+	u32 map = STORM_MAP_VAL, kbps[ST_N], aux;
 	int i, ret;
 
+	ret = us48_sbus(u, BCM_SCHAN_READ_REG, BLK_IPIPE, STORM_AUX2, &aux, 1);
+	if (!ret && !(aux & STORM_AUX2_REFRESH)) {
+		aux |= STORM_AUX2_REFRESH;
+		ret = us48_sbus(u, BCM_SCHAN_WRITE_REG, BLK_IPIPE, STORM_AUX2, &aux, 1);
+	}
+	if (ret) {
+		dev_warn(u->dev, "storm control: meter refresh enable failed (%d), left off\n", ret);
+		return;
+	}
 	ret = us48_sbus(u, BCM_SCHAN_WRITE_REG, BLK_IPIPE, STORM_MAP, &map, 1);
 	if (ret) {
 		dev_warn(u->dev, "storm control: meter mapping write failed (%d), left off\n", ret);
