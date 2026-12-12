@@ -156,7 +156,7 @@ Linux bridge -> ASIC mapping for both BCM5334x units; base for the L3/NAT offloa
 - Flush (STP leave, learning off, port leave): the port's entries on its own unit, then on the other unit the entries {modid, lport} in the bridge VLAN (`peer_flush`, one more L2X walk).
 - CPU: floods reach both CPUs (each unit's VLAN has the CPU). The copy that came in over HiGig has DCB src = 28/29 (HiGig2 SRC_MOD/SRC_PORT in module-header word 3), no netdev: dropped in `rx_one`, counted (`higig=2` status line). The bridge sees each frame once, from the unit that received it; `offload_fwd_mark` keeps it from forwarding to any us48 port.
 - Host entries (bridge MAC -> CPU): on each unit, its own CPU.
-- Gaps (I): a user static FDB entry on a port is in its own unit's L2X only (the other unit floods to it until it learns the MAC, #202); unit 1 `EGR_PORT.EN_EFILTER` is 0 after our cold init (unit 0: 1), so a stale cross-unit entry can egress a unit 1 port outside the VLAN until it ages (#200).
+- Static FDB across the stack (#202): a user static on a port is also written on the other unit's bridge (when it exists) as `{owner modid, lport}` (HiGig destination, `remote` record in that bridge's list), removed with it and by `peer_flush all` on port leave. A unit that joins the bridge after the static was added does not get it (gap, I). Unit 1 `EGR_PORT.EN_EFILTER` is 1 from probe (#200).
 - `us48_cmic_xe`-only reload and `higig=1/3/4` (bring-up again on a live stack) keep the stack: `hg_mac` puts the XLMAC in SOFT_RESET before the EP credit reset (a credit reset under a live MAC stalls TX for good, #201). Test: `scripts/hg_reup_test.py`.
 - Board numbers: #57.
 

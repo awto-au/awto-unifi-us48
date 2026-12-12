@@ -89,6 +89,8 @@ struct us48_fdb {
 	u8 mac[ETH_ALEN];
 	u16 vid;			/* bridge VID, 0 = no VLAN */
 	s8 lport;			/* -1 = bridge-local -> CPU */
+	bool remote;			/* owner port is on the other unit (stacked): HiGig destination {modid, lport} (#202) */
+	u8 modid;			/* remote: owner unit's L2 module id */
 };
 
 /* Bridge VLANs of a port, kept in either mode (a vlan_filtering toggle is not replayed by the bridge). */
@@ -476,14 +478,14 @@ static int br_aware_init(struct us48_cmic *u, struct us48_br *b)
 }
 
 /* Static L2X entry {vid, mac} -> port lport (cpu: CPU port 0 + copy to CPU), as l2_op_cpu / bcm_hr2_ge_l2_cpu. */
-static int l2x_static(struct us48_cmic *u, u16 vid, const u8 *mac, int lport, bool cpu, bool add)
+static int l2x_static(struct us48_cmic *u, u16 vid, const u8 *mac, int lport, u8 modid, bool cpu, bool add)
 {
 	u32 e[4] = { };
 
 	ent_put(e, L2_VLAN_ID, vid);
 	ent_put(e, L2_MAC, ether_addr_to_u64(mac));
 	ent_put(e, L2_PORT_NUM, cpu ? 0 : lport);
-	ent_put(e, L2_MODULE_ID, u->l2_modid);
+	ent_put(e, L2_MODULE_ID, modid);
 	ent_put(e, L2_CPU, cpu);
 	ent_put(e, L2_STATIC, 1);
 	ent_put(e, L2_VALID, 1);
@@ -704,20 +706,21 @@ static bool fdb_live(const struct us48_br *b, const struct us48_fdb *f)
 
 static int fdb_hw(struct us48_cmic *u, struct us48_br *b, struct us48_fdb *f, bool add)
 {
-	return l2x_static(u, b->aware ? f->vid : b->vid, f->mac, max_t(int, f->lport, 0), f->lport < 0, add);
+	return l2x_static(u, b->aware ? f->vid : b->vid, f->mac, max_t(int, f->lport, 0), f->remote ? f->modid : u->l2_modid,
+			  f->lport < 0, add);
 }
 
 static void fdb_offloaded(struct us48_cmic *u, struct us48_fdb *f, bool on)
 {
 	struct switchdev_notifier_fdb_info info = { .addr = f->mac, .vid = f->vid, .offloaded = on };
-	struct us48_port *p = sw_port(u, f->lport);
+	struct us48_port *p = f->remote ? NULL : sw_port(u, f->lport);
 
 	if (p)
 		call_switchdev_notifiers(SWITCHDEV_FDB_OFFLOADED, p->ndev, &info.info, NULL);
 }
 
 /* Static entry {mac, vid} -> lport (-1 = CPU) added/removed. 1 = in L2X now, 0 = kept for the other mode / gone, < 0 error. */
-static int fdb_set(struct us48_cmic *u, struct us48_br *b, const u8 *mac, u16 vid, int lport, bool add)
+static int fdb_set(struct us48_cmic *u, struct us48_br *b, const u8 *mac, u16 vid, int lport, int rmodid, bool add)
 {
 	struct us48_fdb *f;
 	int ret = 0;
@@ -735,7 +738,7 @@ static int fdb_set(struct us48_cmic *u, struct us48_br *b, const u8 *mac, u16 vi
 	list_add(&f->node, &b->fdbs);
 found:
 	if (!add) {
-		if (f->lport != lport)
+		if (f->lport != lport || f->remote != (rmodid >= 0))
 			return 0;
 		if (fdb_live(b, f))
 			ret = fdb_hw(u, b, f, false);
@@ -744,6 +747,8 @@ found:
 		return ret;
 	}
 	f->lport = lport;
+	f->remote = rmodid >= 0;
+	f->modid = f->remote ? rmodid : 0;
 	if (!fdb_live(b, f))
 		return 0;
 	ret = fdb_hw(u, b, f, true);
@@ -779,7 +784,7 @@ static void fdb_drop_port(struct us48_br *b, int lport)
 	struct us48_fdb *f, *t;
 
 	list_for_each_entry_safe(f, t, &b->fdbs, node)
-		if (f->lport == lport) {
+		if (f->lport == lport && !f->remote) {
 			list_del(&f->node);
 			kfree(f);
 		}
@@ -1224,6 +1229,18 @@ static int pflush_one(struct us48_cmic *u, int idx, u32 *e, void *arg)
 	return 0;
 }
 
+/* The peer's L2X entries for {modid, lport} are gone (peer_flush all): forget the matching remote records. */
+static void fdb_drop_remote(struct us48_br *b, u8 modid, int lport)
+{
+	struct us48_fdb *f, *t;
+
+	list_for_each_entry_safe(f, t, &b->fdbs, node)
+		if (f->remote && f->modid == modid && f->lport == lport) {
+			list_del(&f->node);
+			kfree(f);
+		}
+}
+
 static void peer_flush(struct us48_port *p, struct us48_br *b, bool all)
 {
 	struct us48_cmic *o;
@@ -1234,6 +1251,8 @@ static void peer_flush(struct us48_port *p, struct us48_br *b, bool all)
 	if (!pb)
 		return;
 	ret = l2x_walk(o, pflush_one, &f);
+	if (all)
+		fdb_drop_remote(pb, f.modid, f.lport);
 	netdev_info(p->ndev, "switchdev: L2 flush on unit %u (learned over HiGig): %d deleted%s\n", o->modid, f.n,
 		    ret ? ", walk FAILED" : "");
 }
@@ -1809,6 +1828,16 @@ static int sw_attr_set(struct net_device *dev, const void *ctx, const struct swi
 }
 
 /* Deferred FDB event: bridge-local entry (orig = bridge) -> CPU, user static entry on a port -> that port; any VID. */
+/* Stacked: the same static entry on the other unit's bridge, destination {owner modid, lport} over HiGig (#202). */
+static void fdb_set_peer(struct us48_port *p, struct us48_br *b, const u8 *mac, u16 vid, bool add)
+{
+	struct us48_cmic *o;
+	struct us48_br *pb = br_peer(p->u, b, &o);
+
+	if (pb)
+		fdb_set(o, pb, mac, vid, p->cfg->lport, p->u->l2_modid, add);
+}
+
 struct sw_fdb_work {
 	struct work_struct work;
 	struct net_device *dev, *orig;
@@ -1829,10 +1858,11 @@ static void sw_fdb_work_fn(struct work_struct *w)
 	if (netif_is_bridge_master(fw->orig)) {
 		b = br_find(p->u, fw->orig);
 		if (b)
-			fdb_set(p->u, b, fw->mac, fw->vid, -1, add);
+			fdb_set(p->u, b, fw->mac, fw->vid, -1, -1, add);
 	} else if (p->br && p->br->dev == netdev_master_upper_dev_get(fw->dev)) {
 		b = p->br;
-		ret = fdb_set(p->u, b, fw->mac, fw->vid, p->cfg->lport, add);
+		ret = fdb_set(p->u, b, fw->mac, fw->vid, p->cfg->lport, -1, add);
+		fdb_set_peer(p, b, fw->mac, fw->vid, add);
 		if (ret < 0 && (add || ret != -ENOENT))
 			netdev_warn(fw->dev, "switchdev: static %pM vid %u %s failed (%d)\n", fw->mac, fw->vid,
 				    add ? "insert" : "delete", ret);
