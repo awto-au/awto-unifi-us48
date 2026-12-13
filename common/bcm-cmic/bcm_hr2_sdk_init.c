@@ -1318,10 +1318,6 @@ int bcm_hr2_top_reset(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
 	rmw(&s, BLK_TOP, SRR2, 0, HR2_TOP_SOFT_RESET_REG_2_TOP_TS_PLL_RST_L_MASK);
 	rmw(&s, BLK_TOP, SRR2, 0, HR2_TOP_SOFT_RESET_REG_2_TOP_TS_PLL_POST_RST_L_MASK);
 	mdelay(TOP_STEP_MS);
-	if (u->cps_pending) {		/* CMIC_CPS_RESET: stock's place, before EP/IP/MMU come out of reset (#78, #106) */
-		u->cps_pending = false;
-		u->pre_top_release(u);
-	}
 	rmw(&s, BLK_TOP, SRR, 0, HR2_TOP_SOFT_RESET_REG_TOP_EP_RST_L_MASK | HR2_TOP_SOFT_RESET_REG_TOP_IP_RST_L_MASK | HR2_TOP_SOFT_RESET_REG_TOP_MMU_RST_L_MASK);
 	mdelay(TOP_STEP_MS);
 	/* PVTMON reset (:14914-14933) */
