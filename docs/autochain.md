@@ -55,7 +55,7 @@ Standing OK, no ask (Dan 2026-12-13). uboot-1 (`u-boot` partition), kernel1, boo
    - relay power-cycle to the running uboot-2, TFTP the new image, `bootm` it from RAM, catch its prompt, check `version` = the image's banner, TFTP again from the new one and compare crc32 (its own network path)
    - from that RAM copy: `scripts/u2_flash_uboot.py`: TFTP, `sf erase/write` at 0xe0000, read-back crc32 = RAM crc32
    - relay power-cycle, catch the new uboot-2 prompt: banner = the image's, `ping` the host (runs its own cold chip init), then `boot`
-3. Then a normal Linux boot check.
+3. Power-cycle once more (plain autoboot), then compare the console logs: `python3 scripts/boot_log_diff.py --list`, pick the last `autoboot power_on` boot of the old and of the new uboot-2 with the same Linux image, `boot_log_diff.py OLD NEW`. Expected differences only: image size, banner, `ubcrc`; anything else is a finding.
 
 - Recovery if the new uboot-2 is broken after the flash: "Failure → result → recovery" above (prompt reachable: re-run step 2 with a good image; else JTAG / SPI clip).
 - The RAM test runs on a chip the old uboot-2 already initialised; the final power-cycle + `ping` tests the new one's cold chip init.
