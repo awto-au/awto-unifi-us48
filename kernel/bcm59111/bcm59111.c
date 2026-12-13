@@ -484,6 +484,9 @@ static void bcm_budget_release(void *data)
 
 /* While held, pi_disable is a no-op: us48_cmic releases its pse controls on module removal, which must not touch PoE (#155). */
 static atomic_t poe_hold;
+static bool pse_hold_param;	/* sysfs: set by scripts/mod_reload.py around a us48_cmic reload, whose port-downs must not cut PoE */
+module_param_named(pse_hold, pse_hold_param, bool, 0644);
+MODULE_PARM_DESC(pse_hold, "1 = pi_disable does nothing (module reload of us48_cmic leaves PoE as it is); 0 = normal");
 
 void bcm59111_pse_hold(bool hold)
 {
@@ -500,7 +503,7 @@ static int bcm_pi_disable(struct pse_controller_dev *pcdev, int id)
 	struct regulator *supply = pcdev->pi[id].rdev ? pcdev->pi[id].rdev->supply : NULL;
 	int ret;
 
-	if (atomic_read(&poe_hold))
+	if (atomic_read(&poe_hold) || READ_ONCE(pse_hold_param))
 		return 0;
 	ret = set_op_mode(b, id, OP_SHUTDOWN);
 

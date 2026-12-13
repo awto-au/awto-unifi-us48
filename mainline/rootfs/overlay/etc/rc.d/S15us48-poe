@@ -13,5 +13,7 @@ OV=
 # port; with field 0 the chips detect nothing (docs/poe.md M1, #184). bcm59111 also needs the us48_boardio symbols.
 (
 	exec 2>/dev/kmsg
-	insmod $M/bcm59111.ko fw_load=1 enable_ports=$EN $OV || echo "us48-poe: insmod bcm59111 failed rc=$?" > /dev/kmsg
+	insmod $M/bcm59111.ko fw_load=1 enable_ports=$EN $OV || { echo "us48-poe: insmod bcm59111 failed rc=$?" > /dev/kmsg; exit; }
+	# ports opened by the bridge script before this module existed: attach their PSE control now (#155)
+	[ -w /sys/module/us48_cmic/parameters/pse_rescan ] && echo 1 > /sys/module/us48_cmic/parameters/pse_rescan
 ) &

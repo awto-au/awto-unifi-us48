@@ -32,9 +32,9 @@ extern void bcm59111_pse_hold(bool hold);
 static bool phy_ecd;
 module_param(phy_ecd, bool, 0644);
 MODULE_PARM_DESC(phy_ecd, "1 = ethtool --cable-test runs the BCM54xx ECD (exp 0x0fc0..); not yet proven on the BCM54282");
-static bool pse_attach;
+static bool pse_attach = true;
 module_param(pse_attach, bool, 0444);
-MODULE_PARM_DESC(pse_attach, "attach the DT port node's pses (PoE PI) to the PHY while the port is open: ethtool --show-pse/--set-pse (#155); admin-down cuts the port PoE, admin-up and module removal as in docs/poe-pse.md; pins bcm59111; default off until the board test (#155)");
+MODULE_PARM_DESC(pse_attach, "attach the DT port node's pses (PoE PI) to the PHY while the port is open: ethtool --show-pse/--set-pse (#155); admin-down cuts the port PoE, admin-up and module removal as in docs/poe-pse.md; pins bcm59111; default on (#155)");
 static bool phy_eee;
 module_param(phy_eee, bool, 0444);
 MODULE_PARM_DESC(phy_eee, "1 = report EEE abilities and drive the LPI feature bits; the MAC has no LPI support yet");
@@ -355,6 +355,25 @@ static void us48_pse_get(struct us48_port *p, struct phy_device *ph)
 		netdev_warn(p->ndev, "PoE restore after admin-up failed: %d\n", ret);
 }
 
+/* S15us48-poe writes 1 after bcm59111 loads: ports opened earlier at boot get their PSE control without a link bounce. */
+static int us48_pse_rescan_set(const char *val, const struct kernel_param *kp)
+{
+	struct net_device *nd;
+
+	rtnl_lock();
+	for_each_netdev(&init_net, nd) {
+		struct phy_device *ph = us48_is_port(nd) ? nd->phydev : NULL;
+
+		if (ph)
+			us48_pse_get(netdev_priv(nd), ph);
+	}
+	rtnl_unlock();
+	return 0;
+}
+
+static const struct kernel_param_ops pse_rescan_ops = { .set = us48_pse_rescan_set };
+module_param_cb(pse_rescan, &pse_rescan_ops, NULL, 0200);
+
 /* Admin-down releases the control (the PSE core disables an enabled PI); module removal holds the disable. */
 static void us48_pse_put(struct us48_port *p, struct phy_device *ph)
 {
@@ -371,11 +390,15 @@ static void us48_pse_put(struct us48_port *p, struct phy_device *ph)
 			hold(true);
 		else
 			netdev_warn(p->ndev, "bcm59111_pse_hold missing: PoE may be cut on removal\n");
-	} else if (!pse_ethtool_get_status(ph->psec, &extack, &st)) {
-		us48_poe_stop(&p->poe, st.c33_admin_state == ETHTOOL_C33_PSE_ADMIN_STATE_ENABLED);
 	} else {
-		netdev_warn(p->ndev, "PoE admin state unreadable at stop: not restored at the next open\n");
-		p->poe.valid = false;
+		/* get_status can fail on later fields (class of an unpowered port); the admin state is filled first */
+		pse_ethtool_get_status(ph->psec, &extack, &st);
+		if (st.c33_admin_state <= ETHTOOL_C33_PSE_ADMIN_STATE_UNKNOWN) {
+			netdev_warn(p->ndev, "PoE admin state unreadable at stop: not restored at the next open\n");
+			p->poe.valid = false;
+		} else {
+			us48_poe_stop(&p->poe, st.c33_admin_state == ETHTOOL_C33_PSE_ADMIN_STATE_ENABLED);
+		}
 	}
 	pse_control_put(ph->psec);
 	ph->psec = NULL;

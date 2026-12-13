@@ -91,6 +91,8 @@ def board_script(rid: str, stop: list[str], start: list[tuple[str, list[str]]], 
     L = ["#!/bin/sh", f"exec >>{BOARD_LOG} 2>&1", "M=/lib/modules/$(uname -r)",
          f"echo \"== {rid} start $(cat /proc/uptime)\""]
     if "us48_cmic" in stop:
+        # PoE follows a port's admin state (#155), a reload must not: hold PoE (bcm59111 pse_hold) while the ports go down, release at the end
+        L.append("H=/sys/module/bcm59111/parameters/pse_hold; [ -w $H ] && { echo 1 > $H; trap 'echo 0 > $H' EXIT; }")
         # an up copper port keeps its PHY attached and the PHY holds a reference on us48_cmic: rmmod fails (EAGAIN) until the ports are down
         L.append("for n in /sys/class/net/ge* /sys/class/net/xe*; do [ -d \"$n\" ] && ip link set \"${n##*/}\" down; done")
     for m in stop:
