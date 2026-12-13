@@ -1483,3 +1483,20 @@ int bcm_hr2_mmu_classes(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
 	     FIELD_PREP(HR2_MISCCONFIG_SKIDMARKER_MASK, 3));
 	return s.bad;
 }
+
+/* ---- B6h: per-port statistics clear, in the application's port order (Ethernet ports, then the HiGig ports) ---- */
+
+/* The EGR_PERQ_XMT_COUNTERS clear (zero, pipe-reset state) is not written. The first pass over the two HiGig ports stays in the replay: its first entry carries live counter values. */
+int bcm_hr2_stat_clear_ports(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+	u32 pbm = pbmp_all(cfg) & ~1U, port;
+
+	for (port = 1; port < NUM_PORT; port++)
+		if ((pbm & BIT(port)) && !(cfg->hg_pbmp & BIT(port)))
+			clear_counters(&s, cfg, port);
+	for (port = 1; port < NUM_PORT; port++)
+		if (pbm & cfg->hg_pbmp & BIT(port))
+			clear_counters(&s, cfg, port);
+	return s.bad;
+}

@@ -36,6 +36,12 @@ SKIP_NAME = re.compile(r"PARITY|ECC|INTR|BISR|^TOP_TS_PLL|^TOP_BS_PLL|BROAD_SYNC
                        r"^SER_|CMIC_|IPMCGROUP|OTPC|GBOD|EPC_LINK_BMAP|XLPORT|XLMAC|MAXBUCKETCONFIG|"
                        r"^IARB_PKT_ECC|E2EFC|^TOP_HW_TAP|I2CM|^TOP_PVTMON|^TOP_XG_PLL|FLUSH_CONTROL")
 # (id, base phase, first seq, last seq): the SDK function the C hook mirrors is in docs/sdk-init-map.md
+def _counter_op(name, o):
+    """Per-port statistics clear (bcm_hr2_stat_init clear_counters) incl. the XLPORT/GPORT1/2 ones the replay drops."""
+    return bool(re.match(r"^(R[A-Z0-9_]+|T[A-Z0-9_]+|IMRP[46]|I[A-Z]+|HOL_DROP|G[RT][A-Z0-9_]*|EGR_PERQ_XMT_COUNTERS|EGRDROPPKTCOUNT_COS|CNGDROPCOUNT\d)$", name)
+                or (not name and o.blk == 12 and 0x101000 <= o.addr < 0x101800))
+
+
 SUBPHASES = [
     ("B6a", "B6", 19503, 19527, ("STORM_CONTROL_METER_CONFIG", "STORM_CONTROL_METER_MAPPING")),    # _bcm_esw_rate_init
     ("B6b", "B6", 19536, 19694, ("TCP_FN", "TTL_FN", "TOS_FN")),                                    # _bcm_field_trx_tcp_ttl_tos_init
@@ -44,7 +50,8 @@ SUBPHASES = [
     ("B6d", "B6", 20962, 20975, ("EGR_IPMC_CFG2",)),
     ("B6e", "B6", 19695, 19747, ("PORT_TAB", "EGR_PORT", "EFP_METER_CONTROL", "AUX_ARB_CONTROL_2")),   # _bcm_field_hu_init tail
     ("B6f", "B6", 19858, 19975, ("PORT_TAB",)),
-    ("B6g", "B6", 23016, 24452, None),                                                                # MMU limits by port class                                                       # L3 / IPMC port enables                                                  # bcm_esw_ipmc_egress_port_init
+    ("B6g", "B6", 23016, 24452, None),
+    ("B6h", "B6", 21396, 22830, _counter_op),     # counter clear: Ethernet ports, then both HiGig ports                                                                # MMU limits by port class                                                       # L3 / IPMC port enables                                                  # bcm_esw_ipmc_egress_port_init
 ]
 LOG = ROOT / "tmp/logs/init_oracle.log"
 TSV = ROOT / "tmp/logs/init_oracle_diff.tsv"
@@ -143,7 +150,7 @@ def assign_phases(ops, namer):
     ids = [p for p, _k in starts]
     for sid, base, lo, hi, only in SUBPHASES:     # sub-ranges of a phase (stock seq window, optional names), ids follow their base phase
         for i, o in enumerate(ops):
-            if ph[i] == base and lo <= o.seq <= hi and (only is None or namer.name(o.kind, o.blk, o.addr) in only):
+            if ph[i] == base and lo <= o.seq <= hi and (only is None or (only(namer.name(o.kind, o.blk, o.addr), o) if callable(only) else namer.name(o.kind, o.blk, o.addr) in only)):
                 ph[i] = sid
         if base in ids and sid not in ids:
             ids.insert(max(i for i, p in enumerate(ids) if p == base or p.startswith(base)) + 1, sid)
