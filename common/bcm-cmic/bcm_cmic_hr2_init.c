@@ -37,7 +37,8 @@ static void init_delay(u32 h)
 		mdelay(h & 0xffff);
 }
 
-enum { HOOK_A5, HOOK_A7, HOOK_A8, HOOK_A9, HOOK_A10, HOOK_A11, HOOK_B1, HOOK_B2, HOOK_B3, HOOK_B4, HOOK_B5 };	/* index in the marker = gen_bcm_hr2_init.py HOOKS */
+enum { HOOK_A5, HOOK_A7, HOOK_A8, HOOK_A9, HOOK_A10, HOOK_A11, HOOK_B1, HOOK_B2, HOOK_B3, HOOK_B4, HOOK_B5,
+       HOOK_A4, HOOK_B6A, HOOK_B6B, HOOK_B6C, HOOK_B6D };	/* index in the marker = gen_bcm_hr2_init.py HOOKS */
 static int (*const hr2_hooks[])(struct bcm_cmic_unit *, const struct bcm_hr2_cfg *) = {
 	[HOOK_A5] = bcm_hr2_port_maps,
 	[HOOK_A7] = bcm_hr2_core_misc,
@@ -50,6 +51,11 @@ static int (*const hr2_hooks[])(struct bcm_cmic_unit *, const struct bcm_hr2_cfg
 	[HOOK_B3] = bcm_hr2_vlan_stg,
 	[HOOK_B4] = bcm_hr2_cosq_init,
 	[HOOK_B5] = bcm_hr2_stat_init,
+	[HOOK_A4] = bcm_hr2_ipmc_mem_clear,
+	[HOOK_B6A] = bcm_hr2_rate_init,
+	[HOOK_B6B] = bcm_hr2_field_fn_init,
+	[HOOK_B6C] = bcm_hr2_ipmc_repl_init,
+	[HOOK_B6D] = bcm_hr2_ipmc_egress_port_init,
 };
 
 /* Runs hook h; returns failed ops, adds the ops issued to *n. */

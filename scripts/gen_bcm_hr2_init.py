@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """gen_bcm_hr2_init — filtered stock unit-0 S-channel write trace -> common/bcm-cmic/bcm_cmic_hr2_init_data.h.
 
-Usage: scripts/gen_bcm_hr2_init.py [--unit 0|1] [--skip-phases A5,A7,A8,A9,A10,A11,B1,B2,B3,B4,B5|none]   (default 0; unit 1 -> bcm_cmic_hr2_init1_data.h, CPU + xe ports 26/27 + XLPORT0, no x file)
+Usage: scripts/gen_bcm_hr2_init.py [--unit 0|1] [--skip-phases A5,A7,...|none]   (default 0; unit 1 -> bcm_cmic_hr2_init1_data.h, CPU + xe ports 26/27 + XLPORT0, no x file)
 - --skip-phases (unit 0, default all of them, none = full replay): ops of those init_phases.PHASES ids are not emitted; one hook marker
   (cat 0xfd, index in HOOKS) stands at the first op of each run, bcm_cmic_hr2_init.c calls the C replacement there (docs/sdk-init-map.md).
 - Input: tmp/schan_stock_init.log (raw S-channel trace, unit u0) + tmp/schan_stock_writes.txt (register names per seq).
@@ -38,7 +38,7 @@ LOG = ROOT / "tmp/logs/gen_bcm_hr2_init.log"
 SEQ_LO, SEQ_HI = 1108, 10**9    # whole trace: stock reconfigures MMU/ports after seq 59000 (second pass at ~124000)
 MEM_SEQ_HI = 59000               # tables after this are runtime VLAN/L2 churn
 CAT_HOOK = 0xfd                  # entry = 0xfd << 24 | hook index; order = hooks[] in bcm_cmic_hr2_init.c
-HOOKS = ["A5", "A7", "A8", "A9", "A10", "A11", "B1", "B2", "B3", "B4", "B5"]   # phase id -> hook index
+HOOKS = ["A5", "A7", "A8", "A9", "A10", "A11", "B1", "B2", "B3", "B4", "B5", "A4", "B6a", "B6b", "B6c", "B6d"]   # phase id -> hook index
 SKIP = list(HOOKS)
 if "--skip-phases" in sys.argv:
     _v = sys.argv[sys.argv.index("--skip-phases") + 1]

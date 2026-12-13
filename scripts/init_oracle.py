@@ -35,6 +35,14 @@ DEFAULT_MASK = 0x1015f   # BCM_HR2_INIT_ALL | BCM_HR2_INIT_FORCE
 SKIP_NAME = re.compile(r"PARITY|ECC|INTR|BISR|^TOP_TS_PLL|^TOP_BS_PLL|BROAD_SYNC|LEDUP|EEE|DEBUG|MEMFAIL|TIMESYNC|"
                        r"^SER_|CMIC_|IPMCGROUP|OTPC|GBOD|EPC_LINK_BMAP|XLPORT|XLMAC|MAXBUCKETCONFIG|"
                        r"^IARB_PKT_ECC|E2EFC|^TOP_HW_TAP|I2CM|^TOP_PVTMON|^TOP_XG_PLL|FLUSH_CONTROL")
+# (id, base phase, first seq, last seq): the SDK function the C hook mirrors is in docs/sdk-init-map.md
+SUBPHASES = [
+    ("B6a", "B6", 19503, 19527, ("STORM_CONTROL_METER_CONFIG", "STORM_CONTROL_METER_MAPPING")),    # _bcm_esw_rate_init
+    ("B6b", "B6", 19536, 19694, ("TCP_FN", "TTL_FN", "TOS_FN")),                                    # _bcm_field_trx_tcp_ttl_tos_init
+    ("B6c", "B6", 19976, 20961, ("MMU_IPMC_GROUP_TBL0", "MMU_IPMC_GROUP_TBL1", "MMU_IPMC_GROUP_TBL2", "MMU_IPMC_GROUP_TBL3",
+                                 "MMU_IPMC_GROUP_TBL4", "MMU_IPMC_GROUP_TBL5", "MMU_IPMC_VLAN_TBL", "MISCCONFIG")),   # bcm_fb_ipmc_repl_init
+    ("B6d", "B6", 20962, 20975, ("EGR_IPMC_CFG2",)),                                                  # bcm_esw_ipmc_egress_port_init
+]
 LOG = ROOT / "tmp/logs/init_oracle.log"
 TSV = ROOT / "tmp/logs/init_oracle_diff.tsv"
 BUILD = ROOT / "tmp/oracle_build"
@@ -129,7 +137,14 @@ def assign_phases(ops, namer):
         end = starts[n + 1][1] if n + 1 < len(starts) else len(ops)
         for i in range(k, end):
             ph[i] = pid
-    return ph, [p for p, _k in starts]
+    ids = [p for p, _k in starts]
+    for sid, base, lo, hi, only in SUBPHASES:     # sub-ranges of a phase (stock seq window, optional names), ids follow their base phase
+        for i, o in enumerate(ops):
+            if ph[i] == base and lo <= o.seq <= hi and (only is None or namer.name(o.kind, o.blk, o.addr) in only):
+                ph[i] = sid
+        if base in ids and sid not in ids:
+            ids.insert(max(i for i, p in enumerate(ids) if p == base or p.startswith(base)) + 1, sid)
+    return ph, ids
 
 
 def filter_reasons(ops):

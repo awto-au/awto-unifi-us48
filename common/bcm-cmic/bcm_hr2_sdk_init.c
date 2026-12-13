@@ -1178,3 +1178,152 @@ int bcm_hr2_port_mac(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
 	tpid_outer(&s, 0);				/* CPU port: _bcm_fb2_port_tpid_set, outer step */
 	return s.bad;
 }
+
+/* ---- A4 / B6: IPMC tables, storm meters, FP helper tables (soc_mem_clear, bcm_esw_ipmc_init, _bcm_esw_rate_init) ---- */
+
+#define SDK_IPMC_WAR_TRIES	10	/* soc_mem_write SDK-50996 retry limit (soc/common/mem.c:15800) */
+#define SDK_STORM_PKT_QUANTUM	0x100	/* rate.c:1262 */
+#define SDK_RATE_BCAST_INDEX	0	/* _BCM_TRX_RATE_*_INDEX, rate.c:33-36 */
+#define SDK_RATE_MCAST_INDEX	1
+#define SDK_RATE_UMC_INDEX	2
+#define SDK_RATE_DLF_INDEX	3
+
+/* soc_mem_write of a MMU_IPMC_VLAN_TBL entry on HR2 with the SDK-50996 read-back check (soc/common/mem.c:15771-15850). */
+static void ipmc_vlan_write(struct sdk *s, u32 index, u32 *w)
+{
+	u32 xp[MAX_ENTRY_WORDS], gp[MAX_ENTRY_WORDS], n = MEM_WORDS(MMU_IPMC_VLAN_TBL), addr = MEM_BASE(MMU_IPMC_VLAN_TBL) + index, v, k, try;
+	bool same;
+
+	for (try = 0; try < SDK_IPMC_WAR_TRIES; try++) {
+		mput(s, BLK_MMU, addr, w, n);
+		v = rreg(s, BLK_MMU, HR2_MISCCONFIG_OFFS);	/* force the read on XPORT's IPMC_VLAN */
+		wreg(s, BLK_MMU, HR2_MISCCONFIG_OFFS, v | HR2_MISCCONFIG_IPMC_VLAN_TBL_RD_SEL_MASK);
+		mget(s, BLK_MMU, addr, xp, n);
+		v = rreg(s, BLK_MMU, HR2_MISCCONFIG_OFFS);	/* then on GPORT's */
+		wreg(s, BLK_MMU, HR2_MISCCONFIG_OFFS, v & ~HR2_MISCCONFIG_IPMC_VLAN_TBL_RD_SEL_MASK);
+		mget(s, BLK_MMU, addr, gp, n);
+		for (same = true, k = 0; k < n; k++)
+			same &= xp[k] == w[k] && gp[k] == w[k];
+		if (same)
+			return;
+	}
+	pr_err("bcm-cmic: MMU_IPMC_VLAN_TBL[%u] read-back differs after %d writes\n", index, SDK_IPMC_WAR_TRIES);
+	s->bad++;
+}
+
+/* soc_mem_clear PIO path (soc/common/mem.c:16830): the null entry (zero) to every index. */
+static void ipmc_clear(struct sdk *s, u32 base, u32 count, u32 words)
+{
+	u32 w[MAX_ENTRY_WORDS], i;
+
+	wclr(w);
+	for (i = 0; i < count; i++)
+		mput(s, BLK_MMU, base + i, w, words);
+}
+
+static void ipmc_vlan_clear(struct sdk *s)
+{
+	u32 w[MAX_ENTRY_WORDS], i;
+
+	wclr(w);
+	for (i = 0; i <= HR2_MEM_MMU_IPMC_VLAN_TBL_INDEX_MAX; i++)
+		ipmc_vlan_write(s, i, w);
+}
+
+#define IPMC_GROUP_CLEAR(s, n) \
+	ipmc_clear(s, MEM_BASE(MMU_IPMC_GROUP_TBL##n), HR2_MEM_MMU_IPMC_GROUP_TBL##n##_INDEX_MAX + 1, MEM_WORDS(MMU_IPMC_GROUP_TBL##n))
+
+/* A4: soc_hurricane2_pipe_mem_clear (hurricane2.c:1941-1949): IPMC VLAN table, group tables 0 and 1. */
+int bcm_hr2_ipmc_mem_clear(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+
+	ipmc_vlan_clear(&s);
+	IPMC_GROUP_CLEAR(&s, 0);
+	IPMC_GROUP_CLEAR(&s, 1);
+	return s.bad;
+}
+
+/* B6c: bcm_fb_ipmc_repl_init (firebolt/ipmc.c:3041-3071): group tables 0-5 (HURRICANEX: no 6/7), then the VLAN table. */
+int bcm_hr2_ipmc_repl_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+
+	IPMC_GROUP_CLEAR(&s, 0);
+	IPMC_GROUP_CLEAR(&s, 1);
+	IPMC_GROUP_CLEAR(&s, 2);
+	IPMC_GROUP_CLEAR(&s, 3);
+	IPMC_GROUP_CLEAR(&s, 4);
+	IPMC_GROUP_CLEAR(&s, 5);
+	ipmc_vlan_clear(&s);
+	return s.bad;
+}
+
+/* B6d: bcm_esw_ipmc_egress_port_init (ipmc.c:2079): EGR_IPMC_CFG2 of every non-HiGig port, UNTAG 0, VID 0 (triumph/ipmc.c:2334). */
+int bcm_hr2_ipmc_egress_port_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+	u32 pbm = pbmp_all(cfg) & ~1U & ~cfg->hg_pbmp, port;
+
+	for (port = 1; port < NUM_PORT; port++)
+		if (pbm & BIT(port))
+			rmw(&s, BLK_EPIPE, PORT_REG(EGR_IPMC_CFG2, port), HR2_EGR_IPMC_CFG2_UNTAG_MASK | HR2_EGR_IPMC_CFG2_VID_MASK, 0);
+	return s.bad;
+}
+
+/* B6a: _bcm_esw_rate_init -> _bcm_esw_rate_hw_clear (rate.c:1226-1329): STORM_CONTROL_METER_CONFIG per port, meter mapping. */
+int bcm_hr2_rate_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+	u32 pbm = pbmp_all(cfg) & ~1U, port, old, map;
+
+	for (port = 1; port < NUM_PORT; port++) {
+		if (!(pbm & BIT(port)))
+			continue;
+		wreg(&s, BLK_IPIPE, PORT_REG(STORM_CONTROL_METER_CONFIG, port), 0);
+		rmw(&s, BLK_IPIPE, PORT_REG(STORM_CONTROL_METER_CONFIG, port),
+		    HR2_STORM_CONTROL_METER_CONFIG_PACKET_QUANTUM_MASK | HR2_STORM_CONTROL_METER_CONFIG_BYTE_MODE_MASK,
+		    FIELD_PREP(HR2_STORM_CONTROL_METER_CONFIG_PACKET_QUANTUM_MASK, SDK_STORM_PKT_QUANTUM) |
+		    FIELD_PREP(HR2_STORM_CONTROL_METER_CONFIG_BYTE_MODE_MASK, 1));
+	}
+	old = map = rreg(&s, BLK_IPIPE, HR2_STORM_CONTROL_METER_MAPPING_OFFS);
+	map &= ~(HR2_STORM_CONTROL_METER_MAPPING_BCAST_METER_INDEX_MASK | HR2_STORM_CONTROL_METER_MAPPING_KNOWN_L2MC_METER_INDEX_MASK |
+		 HR2_STORM_CONTROL_METER_MAPPING_UNKNOWN_L2MC_METER_INDEX_MASK | HR2_STORM_CONTROL_METER_MAPPING_KNOWN_IPMC_METER_INDEX_MASK |
+		 HR2_STORM_CONTROL_METER_MAPPING_UNKNOWN_IPMC_METER_INDEX_MASK | HR2_STORM_CONTROL_METER_MAPPING_DLFBC_METER_INDEX_MASK);
+	map |= FIELD_PREP(HR2_STORM_CONTROL_METER_MAPPING_BCAST_METER_INDEX_MASK, SDK_RATE_BCAST_INDEX) |
+	       FIELD_PREP(HR2_STORM_CONTROL_METER_MAPPING_KNOWN_L2MC_METER_INDEX_MASK, SDK_RATE_MCAST_INDEX) |
+	       FIELD_PREP(HR2_STORM_CONTROL_METER_MAPPING_UNKNOWN_L2MC_METER_INDEX_MASK, SDK_RATE_UMC_INDEX) |
+	       FIELD_PREP(HR2_STORM_CONTROL_METER_MAPPING_KNOWN_IPMC_METER_INDEX_MASK, SDK_RATE_MCAST_INDEX) |
+	       FIELD_PREP(HR2_STORM_CONTROL_METER_MAPPING_UNKNOWN_IPMC_METER_INDEX_MASK, SDK_RATE_UMC_INDEX) |
+	       FIELD_PREP(HR2_STORM_CONTROL_METER_MAPPING_DLFBC_METER_INDEX_MASK, SDK_RATE_DLF_INDEX);
+	if (old != map)
+		wreg(&s, BLK_IPIPE, HR2_STORM_CONTROL_METER_MAPPING_OFFS, map);
+	return s.bad;
+}
+
+/* B6b: _bcm_field_trx_tcp_ttl_tos_init (trx/field.c:2585): FN0 = FN1 = index. TTL/TOS entry 0 is zero: the A3 reset state, not written. */
+int bcm_hr2_field_fn_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+	u32 w[MAX_ENTRY_WORDS], i;
+
+	for (i = 0; i <= HR2_MEM_TCP_FN_INDEX_MAX; i++) {
+		wclr(w);
+		FSET(w, TCP_FN, FN0, i);
+		FSET(w, TCP_FN, FN1, i);
+		mput(&s, BLK_IPIPE, MEM_BASE(TCP_FN) + i, w, MEM_WORDS(TCP_FN));
+	}
+	for (i = 1; i <= HR2_MEM_TTL_FN_INDEX_MAX; i++) {
+		wclr(w);
+		FSET(w, TTL_FN, FN0, i);
+		FSET(w, TTL_FN, FN1, i);
+		mput(&s, BLK_IPIPE, MEM_BASE(TTL_FN) + i, w, MEM_WORDS(TTL_FN));
+	}
+	for (i = 1; i <= HR2_MEM_TOS_FN_INDEX_MAX; i++) {
+		wclr(w);
+		FSET(w, TOS_FN, FN0, i);
+		FSET(w, TOS_FN, FN1, i);
+		mput(&s, BLK_IPIPE, MEM_BASE(TOS_FN) + i, w, MEM_WORDS(TOS_FN));
+	}
+	return s.bad;
+}

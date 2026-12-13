@@ -223,6 +223,16 @@ int bcm_hr2_stat_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 int bcm_hr2_port_mac(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 /* B4: bandwidth/scheduler reset and MMU static/dynamic limits (bcm_hu_cosq_init). */
 int bcm_hr2_cosq_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+/* A4: IPMC VLAN and group tables 0/1 clear (soc_hurricane2_pipe_mem_clear). */
+int bcm_hr2_ipmc_mem_clear(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+/* B6a: storm control meters (_bcm_esw_rate_init). */
+int bcm_hr2_rate_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+/* B6b: TCP/TTL/TOS_FN tables (_bcm_field_trx_tcp_ttl_tos_init). */
+int bcm_hr2_field_fn_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+/* B6c: IPMC replication tables (bcm_fb_ipmc_repl_init). */
+int bcm_hr2_ipmc_repl_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+/* B6d: EGR_IPMC_CFG2 per port (bcm_esw_ipmc_egress_port_init). */
+int bcm_hr2_ipmc_egress_port_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 /* Unit 1 (generated from the stock unit-1 trace): cold init = CMIC ring map/timeout/MIIM rate + the filtered write list. */
 int bcm_hr2_u1_cold_init(struct bcm_cmic_unit *u, unsigned int mask, int *ops, int *errs);
 /* Unit 1 TSC0 xe49/xe50 10G SFI bring-up after a chip reset (bcm_cmic_hr2_tsc.c): fw = microcode image (us48-tsc.bin). */
