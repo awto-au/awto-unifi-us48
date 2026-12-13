@@ -54,9 +54,9 @@ if UNIT == 1:
     SKIP = []
 if any(p not in HOOKS for p in SKIP):
     sys.exit(f"--skip-phases: only {','.join(HOOKS)} have a C hook")
-SKIP_NAME = re.compile(r"PARITY|ECC|INTR|BISR|^TOP_TS_PLL|^TOP_BS_PLL|BROAD_SYNC|LEDUP|EEE|DEBUG|MEMFAIL|TIMESYNC|"
+SKIP_NAME = re.compile(r"PARITY|ECC|INTR|BISR|LEDUP|EEE|DEBUG|MEMFAIL|TIMESYNC|"
                        r"^SER_|CMIC_|IPMCGROUP|OTPC|GBOD|EPC_LINK_BMAP|XLPORT|XLMAC|MAXBUCKETCONFIG|"
-                       r"^IARB_PKT_ECC|E2EFC|^TOP_HW_TAP|I2CM|^TOP_PVTMON|^TOP_XG_PLL|FLUSH_CONTROL")
+                       r"^IARB_PKT_ECC|E2EFC|^TOP_HW_TAP|I2CM|FLUSH_CONTROL")
 KEEP_PORTS = {0, 26, 27} if UNIT else {0, 2}   # CPU, front 1 logical (unit 1: CPU, xe0/xe1)
 LANE = -1 if UNIT else 7         # GPORT0 lane of front 1 (unit 1: no copper port used)
 # dropped writes -> OUT_X, last value per (op, blk, addr); entry: group << 24 | op << 16 | blk << 8 | words, addr, data...
@@ -153,7 +153,8 @@ def main() -> int:
     pat_ecc = re.compile(r"PARITY|ECC|INTR|BISR|MEMFAIL|SER_|BIST|DEBUG")
     phase = op_phases(ops) if SKIP else [""] * len(ops)
     for (seq, op, blk, addr, data), ph in zip(ops, phase):
-        name = names.get((seq, addr), "")
+        # TOP (blk 16): regdb name by block; the trace name file is keyed by address only and names other blocks
+        name = ss.reg_name(_regs, addr, blk) if blk == 16 else names.get((seq, addr & 0xffffff), "")
         if blk in ((3, 4, 6, 19) if UNIT else (3, 4, 5, 6, 19)):
             why["blk 3/4/5/6/19"] += 1
             xdrop.append((seq, op, blk, addr, data))

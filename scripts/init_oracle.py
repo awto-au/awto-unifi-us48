@@ -24,6 +24,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from _cli import help_guard  # noqa: E402
+import schan_summarize as ss  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WRITE = {0x0d: "R", 0x09: "M"}
@@ -32,9 +33,9 @@ MEM_SEQ_HI = 59000       # gen_bcm_hr2_init.py: tables after this are runtime ch
 DEFAULT_SRC = ["common/bcm-cmic/bcm_cmic_hr2_init.c", "common/bcm-cmic/bcm_hr2_sdk_init.c"]
 DEFAULT_MASK = 0x1015f   # BCM_HR2_INIT_ALL | BCM_HR2_INIT_FORCE
 # Same patterns as gen_bcm_hr2_init.py; kept in sync by tests (validate step), not imported (module-level argv parsing there).
-SKIP_NAME = re.compile(r"PARITY|ECC|INTR|BISR|^TOP_TS_PLL|^TOP_BS_PLL|BROAD_SYNC|LEDUP|EEE|DEBUG|MEMFAIL|TIMESYNC|"
+SKIP_NAME = re.compile(r"PARITY|ECC|INTR|BISR|LEDUP|EEE|DEBUG|MEMFAIL|TIMESYNC|"
                        r"^SER_|CMIC_|IPMCGROUP|OTPC|GBOD|EPC_LINK_BMAP|XLPORT|XLMAC|MAXBUCKETCONFIG|"
-                       r"^IARB_PKT_ECC|E2EFC|^TOP_HW_TAP|I2CM|^TOP_PVTMON|^TOP_XG_PLL|FLUSH_CONTROL")
+                       r"^IARB_PKT_ECC|E2EFC|^TOP_HW_TAP|I2CM|FLUSH_CONTROL")
 # (id, base phase, first seq, last seq): the SDK function the C hook mirrors is in docs/sdk-init-map.md
 def _counter_op(name, o):
     """Per-port statistics clear (bcm_hr2_stat_init clear_counters) incl. the XLPORT/GPORT1/2 ones the replay drops."""
@@ -158,12 +159,8 @@ def assign_phases(ops, namer):
 
 
 def filter_reasons(ops):
-    """Per op: why gen_bcm_hr2_init.py (unit 0) drops it, or '' if kept. Names as there: first-seen op per (seq, addr) only."""
-    named = {}
-    for ln in data_file("tmp/schan_stock_writes.txt").read_text().splitlines():
-        f = ln.split()
-        if len(f) > 6 and f[1] == "u0":
-            named[(int(f[0]), int(f[4], 16) & 0xffffff)] = re.sub(r"\[.*", "", f[6])
+    """Per op: why gen_bcm_hr2_init.py (unit 0) drops it, or '' if kept. TOP names from regdb by block, as there."""
+    _mems, regs = ss.load_names()
     memcount = collections.Counter((o.blk, o.addr >> 12) for o in ops if o.kind == "M")
     out = []
     for o in ops:
@@ -174,8 +171,8 @@ def filter_reasons(ops):
             r = "late table (runtime churn, seq > 59000)"
         elif o.blk == 10 and o.addr == 0x46002700:
             r = "EPC_LINK_BMAP_64 (driver sets its own bits)"
-        elif o.blk == 16 and SKIP_NAME.search(named.get((o.seq, o.addr), "")):
-            r = "TOP PLL/PVTMON/LED/debug (first-seen op only)"
+        elif o.blk == 16 and SKIP_NAME.search(ss.reg_name(regs, o.addr, 16)):
+            r = "TOP LED/debug/TAP/OTP (regdb name)"
         elif o.kind == "M" and not any(o.words) and memcount[(o.blk, o.addr >> 12)] > 100 and o.blk != 12:
             r = "all-zero table write (pipe reset clears)"
         out.append(r)
