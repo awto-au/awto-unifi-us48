@@ -38,7 +38,7 @@ LOG = ROOT / "tmp/logs/gen_bcm_hr2_init.log"
 SEQ_LO, SEQ_HI = 1108, 10**9    # whole trace: stock reconfigures MMU/ports after seq 59000 (second pass at ~124000)
 MEM_SEQ_HI = 59000               # tables after this are runtime VLAN/L2 churn
 CAT_HOOK = 0xfd                  # entry = 0xfd << 24 | hook index; order = hooks[] in bcm_cmic_hr2_init.c
-HOOKS = ["A5", "A7", "A8", "A9", "A10", "A11", "B1", "B2", "B3", "B4", "B5", "A4", "B6a", "B6b", "B6c", "B6d"]   # phase id -> hook index
+HOOKS = ["A5", "A7", "A8", "A9", "A10", "A11", "B1", "B2", "B3", "B4", "B5", "A4", "B6a", "B6b", "B6c", "B6d", "B6e", "B6f"]   # phase id -> hook index
 SKIP = list(HOOKS)
 if "--skip-phases" in sys.argv:
     _v = sys.argv[sys.argv.index("--skip-phases") + 1]

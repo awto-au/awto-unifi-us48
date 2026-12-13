@@ -1327,3 +1327,77 @@ int bcm_hr2_field_fn_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg
 	}
 	return s.bad;
 }
+
+/* ---- B6: field processor port enables, L3/IPMC port enables ---- */
+
+static u32 fget(const u32 *w, unsigned int bp, unsigned int len)
+{
+	u64 v = 0;
+	unsigned int i;
+
+	for (i = 0; i < len; i++)
+		v |= (u64)((w[(bp + i) / 32] >> ((bp + i) % 32)) & 1) << i;
+	return v;
+}
+
+/* PORT_TAB field write (_bcm_esw_port_tab_multi_set, port.c:7566): read, write only when the value changes. */
+static void port_tab_set(struct sdk *s, u32 port, unsigned int bp, unsigned int len, u32 val)
+{
+	u32 w[MAX_ENTRY_WORDS];
+
+	mget(s, BLK_IPIPE, MEM_BASE(PORT_TAB) + port, w, MEM_WORDS(PORT_TAB));
+	if (fget(w, bp, len) == val)
+		return;
+	fset(w, bp, len, val);
+	mput(s, BLK_IPIPE, MEM_BASE(PORT_TAB) + port, w, MEM_WORDS(PORT_TAB));
+}
+
+#define PORT_TAB_SET(s, port, f, v)	port_tab_set(s, port, HR2_MEM_PORT_TAB_##f##_BP, HR2_MEM_PORT_TAB_##f##_LEN, v)
+
+/*
+ * B6e: _bcm_field_hu_init tail (hurricane/field.c:1303-1312): _field_port_filter_enable_set (field_common.c:14517) = lookup (VFP_ENABLE) and
+ * ingress (FILTER_ENABLE) over the non-CPU ports, egress (EGR_PORT.EFP_FILTER_ENABLE) over all; _field_meter_refresh_enable_set (:14872).
+ */
+int bcm_hr2_field_enable(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+	u32 pbm = pbmp_all(cfg), port;
+
+	for (port = 1; port < NUM_PORT; port++)
+		if (pbm & BIT(port))
+			PORT_TAB_SET(&s, port, VFP_ENABLE, 1);
+	for (port = 1; port < NUM_PORT; port++)
+		if (pbm & BIT(port))
+			PORT_TAB_SET(&s, port, FILTER_ENABLE, 1);
+	for (port = 0; port < NUM_PORT; port++)
+		if (pbm & BIT(port))
+			RMW_F(&s, BLK_EPIPE, EGR_PORT, PORT_REG(EGR_PORT, port), EFP_FILTER_ENABLE, 1);
+	RMW_F(&s, BLK_EPIPE, EFP_METER_CONTROL, HR2_EFP_METER_CONTROL_OFFS, EFP_REFRESH_ENABLE, 1);
+	RMW_F(&s, BLK_IPIPE, AUX_ARB_CONTROL_2, HR2_AUX_ARB_CONTROL_2_OFFS, FP_REFRESH_ENABLE, 1);
+	return s.bad;
+}
+
+/*
+ * B6f: L3 and IPMC port enables: V4L3/V6L3 on the Ethernet ports (bcmPortControlIP4/IP6, port.c:38146), then _tr_ipmc_enable
+ * (triumph/ipmc.c:634) V4IPMC, V6IPMC, IPMC_DO_VLAN on every non-CPU port. Stock writes the three IPMC fields one by one (SDK 6.5.16: one write).
+ */
+int bcm_hr2_l3_port_enable(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+	u32 pbm = pbmp_all(cfg) & ~1U, port;
+
+	for (port = 1; port < NUM_PORT; port++) {
+		if (!(pbm & BIT(port)) || (cfg->hg_pbmp & BIT(port)))
+			continue;
+		PORT_TAB_SET(&s, port, V4L3_ENABLE, 1);
+		PORT_TAB_SET(&s, port, V6L3_ENABLE, 1);
+	}
+	for (port = 1; port < NUM_PORT; port++) {
+		if (!(pbm & BIT(port)))
+			continue;
+		PORT_TAB_SET(&s, port, V4IPMC_ENABLE, 1);
+		PORT_TAB_SET(&s, port, V6IPMC_ENABLE, 1);
+		PORT_TAB_SET(&s, port, IPMC_DO_VLAN, 1);
+	}
+	return s.bad;
+}

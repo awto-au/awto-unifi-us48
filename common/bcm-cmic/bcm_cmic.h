@@ -233,6 +233,10 @@ int bcm_hr2_field_fn_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg
 int bcm_hr2_ipmc_repl_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 /* B6d: EGR_IPMC_CFG2 per port (bcm_esw_ipmc_egress_port_init). */
 int bcm_hr2_ipmc_egress_port_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+/* B6e: field processor port filter and meter refresh enables (_bcm_field_hu_init). */
+int bcm_hr2_field_enable(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+/* B6f: V4L3/V6L3 and IPMC port enables. */
+int bcm_hr2_l3_port_enable(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 /* Unit 1 (generated from the stock unit-1 trace): cold init = CMIC ring map/timeout/MIIM rate + the filtered write list. */
 int bcm_hr2_u1_cold_init(struct bcm_cmic_unit *u, unsigned int mask, int *ops, int *errs);
 /* Unit 1 TSC0 xe49/xe50 10G SFI bring-up after a chip reset (bcm_cmic_hr2_tsc.c): fw = microcode image (us48-tsc.bin). */
