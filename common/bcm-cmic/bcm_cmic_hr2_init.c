@@ -75,10 +75,10 @@ static int (*const hr2_hooks[])(struct bcm_cmic_unit *, const struct bcm_hr2_cfg
 };
 
 /* Runs hook h; returns failed ops, adds the ops issued to *n. */
-static int run_hook(struct bcm_cmic_unit *u, u32 h, int *n)
+static int run_hook(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg, u32 h, int *n)
 {
 	unsigned int idx = h & 0xffffff, before = bcm_hr2_sdk_ops;
-	int bad = idx < ARRAY_SIZE(hr2_hooks) ? hr2_hooks[idx](u, &bcm_hr2_u0_cfg) : 1;
+	int bad = idx < ARRAY_SIZE(hr2_hooks) ? hr2_hooks[idx](u, cfg) : 1;
 
 	*n += bcm_hr2_sdk_ops - before;
 	return bad;
@@ -88,20 +88,9 @@ static const u32 hr2_init[] = {
 #include "bcm_cmic_hr2_init_data.h"
 };
 
-/*
- * Unit 1: minimum list (gen_bcm_hr2_init1_min.py, docs/init-phases-u1.md) in Linux and awto-uboot. The full replay
- * (gen_bcm_hr2_init.py --unit 1, untracked, 720 KB) is a RAM-boot experiment only: too big for the flash image (#78).
- */
+/* Unit 1: SDK hooks with bcm_hr2_u1_cfg plus the XLPORT0 ops no hook issues (gen_bcm_hr2_init.py --unit 1, #233). */
 static const u32 hr2_init1[] = {
-#if defined(__UBOOT__)
-#if __has_include("bcm_cmic_hr2_init1_data.h")
 #include "bcm_cmic_hr2_init1_data.h"
-#else
-#include "bcm_cmic_hr2_init1_min_data.h"	/* unit 1 is chip-reset on every a1 reset (#213): xe1 needs a real init */
-#endif
-#else
-#include "bcm_cmic_hr2_init1_min_data.h"
-#endif
 };
 
 static const u32 hr2_init_x[] = {
@@ -190,13 +179,13 @@ size_t bcm_hr2_u1_replay_entries(void) { return replay_entries(hr2_init1, ARRAY_
 #define TOP_RESET_ALL_RELEASED	0x000fffff
 
 /* Replay entries [first, last] (ordinal over all entries incl. delays) of the categories in mask; no init guard, no CMIC setup. */
-static int replay(struct bcm_cmic_unit *u, const u32 *tab, size_t len, unsigned int mask, unsigned int first,
+static int replay(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg, const u32 *tab, size_t len, unsigned int mask, unsigned int first,
 		  unsigned int last, int *ops, int *errs)
 {
 	size_t i = 0, ord = 0;
 	int n = 0, bad = 0, k;
-	bool cps = (mask & BCM_HR2_INIT_CPS) && u->pre_top_release;
 
+	u->cps_pending = (mask & BCM_HR2_INIT_CPS) && u->pre_top_release;
 	while (i < len && ord <= last) {
 		u32 h = tab[i];
 		u32 cat = h >> 24, words = h & 0xff, data[BCM_CMIC_SCHAN_MSG_WORDS];
@@ -210,16 +199,16 @@ static int replay(struct bcm_cmic_unit *u, const u32 *tab, size_t len, unsigned 
 		}
 		if (ENTRY_IS_HOOK(h)) {
 			if (cur >= first && (mask & BCM_HR2_INIT_ALL))
-				bad += run_hook(u, h, &n);
+				bad += run_hook(u, cfg, h, &n);
 			i++;
 			continue;
 		}
 		if (cur >= first && (cat & mask)) {
 			for (k = 0; k < words && k < BCM_CMIC_SCHAN_MSG_WORDS - 2; k++)
 				data[k] = tab[i + 2 + k];
-			if (cps && ((h >> 8) & 0xff) == 16 && tab[i + 1] == TOP_SOFT_RESET_REG && data[0] == TOP_RESET_ALL_RELEASED) {
+			if (u->cps_pending && ((h >> 8) & 0xff) == 16 && tab[i + 1] == TOP_SOFT_RESET_REG && data[0] == TOP_RESET_ALL_RELEASED) {
+				u->cps_pending = false;
 				u->pre_top_release(u);	/* stock's place for CMIC_CPS_RESET, same as unit 0 (#78, #106) */
-				cps = false;
 			}
 			if (init_op(u, (h >> 16) & 0xff, (h >> 8) & 0xff, tab[i + 1], data, words))
 				bad++;
@@ -234,12 +223,12 @@ static int replay(struct bcm_cmic_unit *u, const u32 *tab, size_t len, unsigned 
 
 int bcm_hr2_u0_replay(struct bcm_cmic_unit *u, unsigned int mask, unsigned int first, unsigned int last, int *ops, int *errs)
 {
-	return replay(u, hr2_init, ARRAY_SIZE(hr2_init), mask, first, last, ops, errs);
+	return replay(u, &bcm_hr2_u0_cfg, hr2_init, ARRAY_SIZE(hr2_init), mask, first, last, ops, errs);
 }
 
 int bcm_hr2_u1_replay(struct bcm_cmic_unit *u, unsigned int mask, unsigned int first, unsigned int last, int *ops, int *errs)
 {
-	return replay(u, hr2_init1, ARRAY_SIZE(hr2_init1), mask, first, last, ops, errs);
+	return replay(u, &bcm_hr2_u1_cfg, hr2_init1, ARRAY_SIZE(hr2_init1), mask, first, last, ops, errs);
 }
 
 static const u32 sbus_ring[4] = { 0x11122200, 0x00430000, 0x00005004, 0 };	/* driver-internals 1: rings per SBUS block */
@@ -263,8 +252,8 @@ int bcm_hr2_u0_cold_init(struct bcm_cmic_unit *u, unsigned int mask, int *ops, i
 {
 	size_t i = 0;
 	int n = 0, bad = 0, k;
-	bool cps = (mask & BCM_HR2_INIT_CPS) && u->pre_top_release;
 
+	u->cps_pending = (mask & BCM_HR2_INIT_CPS) && u->pre_top_release;
 	*ops = *errs = 0;
 	if (!(mask & BCM_HR2_INIT_FORCE) && rd(u, CMIC_SBUS_RING_MAP(0)) == sbus_ring[0])
 		return 0;			/* already initialised (stock or an earlier run) */
@@ -280,7 +269,7 @@ int bcm_hr2_u0_cold_init(struct bcm_cmic_unit *u, unsigned int mask, int *ops, i
 		}
 		if (ENTRY_IS_HOOK(h)) {
 			if (mask & BCM_HR2_INIT_ALL)
-				bad += run_hook(u, h, &n);
+				bad += run_hook(u, &bcm_hr2_u0_cfg, h, &n);
 			i++;
 			continue;
 		}
@@ -295,10 +284,10 @@ int bcm_hr2_u0_cold_init(struct bcm_cmic_unit *u, unsigned int mask, int *ops, i
 
 			for (k = 0; k < words && k < BCM_CMIC_SCHAN_MSG_WORDS - 2; k++)
 				data[k] = hr2_init[i + 2 + k];
-			if (cps && blk == 16 && hr2_init[i + 1] == TOP_SOFT_RESET_REG && data[0] == TOP_RESET_ALL_RELEASED) {
+			if (u->cps_pending && blk == 16 && hr2_init[i + 1] == TOP_SOFT_RESET_REG && data[0] == TOP_RESET_ALL_RELEASED) {
 				/* stock's place for CMIC_CPS_RESET: after REG_2 0x3f00 + wait, before TOP_SOFT_RESET_REG 0xfffff (#78) */
+				u->cps_pending = false;
 				u->pre_top_release(u);
-				cps = false;
 			}
 			if (init_op(u, op, blk, hr2_init[i + 1], data, words))
 				bad++;
@@ -343,7 +332,7 @@ int bcm_hr2_u0_cold_init(struct bcm_cmic_unit *u, unsigned int mask, int *ops, i
 	return 0;
 }
 
-/* Unit 1 (BCM53346 behind PCIe): same CMIC setup as unit 0, then the generated unit-1 write list (init1_data.h). */
+/* Unit 1 (BCM53346 behind PCIe): same CMIC setup as unit 0, then the generated unit-1 hook list (init1_data.h). */
 int bcm_hr2_u1_cold_init(struct bcm_cmic_unit *u, unsigned int mask, int *ops, int *errs)
 {
 	static const u32 ring[4] = { 0x11122200, 0x00430000, 0x00005004, 0 };
@@ -357,7 +346,7 @@ int bcm_hr2_u1_cold_init(struct bcm_cmic_unit *u, unsigned int mask, int *ops, i
 	wr(u, CMIC_SBUS_TIMEOUT, 0x7d0);
 	wr(u, CMIC_RATE_ADJUST, 1 << 16 | 40);
 	wr(u, CMIC_RATE_ADJUST_INT, 1 << 16 | 40);
-	replay(u, hr2_init1, ARRAY_SIZE(hr2_init1), mask, 0, ~0U, ops, errs);
+	replay(u, &bcm_hr2_u1_cfg, hr2_init1, ARRAY_SIZE(hr2_init1), mask, 0, ~0U, ops, errs);
 	if (mask & 0x100) {
 		/* L2_AGE_TIMER AGE_ENA + 300 s: stock's run-time write after VLAN 1 (bde_stock_init.log u1 83485 ms, #131) */
 		u32 age = 0x0010012c;

@@ -8,7 +8,7 @@
 
 ## Minimum cold init for unit 1 xe49/xe50 + CPU path
 
-- Status: derived by rule from the u1 trace + register semantics (`select_min()` in `scripts/init_phases.py`). NOT yet run on the board; each step needs a read-back check.
+- Status: SUPERSEDED by the SDK hooks with `bcm_hr2_u1_cfg` (docs/sdk-init-map.md, unit 1); this list is the old rule-derived minimum from the u1 trace + register semantics (`select_min()` in `scripts/init_phases.py`). NOT yet run on the board; each step needs a read-back check.
 - Emit the exact op list: `python3 scripts/init_phases.py --emit-min tmp/u1_min_init.txt` (ord, ms, op, blk, addr, data, name, phase).
 - Stock runs u1 with the u0 script: u0 and u1 pass A+B are identical write-for-write except XLMAC_MODE/RX_CTRL of XLPORT0 (u1 xe lanes = 10G: MODE 0x40, RX_CTRL 0x408; u0 same lanes 1G: 0x20/0x400). So `bcm_cmic_hr2_init1_data.h` (u1) and `..._init_data.h` (u0) are the same list except those values.
 

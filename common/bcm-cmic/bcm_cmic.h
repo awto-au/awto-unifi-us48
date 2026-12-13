@@ -18,6 +18,7 @@ struct bcm_cmic_unit {
 	/* optional: brackets every MIIM transaction of this unit (Linux: pauses the CMIC linkscan engine, #227) */
 	void (*miim_hold)(struct bcm_cmic_unit *u, bool hold);
 	void *priv;		/* schan_op / miim_hold context */
+	bool cps_pending;	/* cold init armed pre_top_release: the TOP reset (A1 hook or replayed op) runs it once */
 };
 
 /* CMC0 offsets, driver-internals 1 */
@@ -199,7 +200,7 @@ struct bcm_hr2_cfg {
 	u32 blks;			/* GPORT/XLPORT S-channel blocks (BIT(blk)) A7/A8 write; the replay never wrote the others */
 	bool epc_link;			/* A8 writes EPC_LINK_BMAP_64 (the driver sets its own bits, replay dropped it) */
 };
-extern const struct bcm_hr2_cfg bcm_hr2_u0_cfg;
+extern const struct bcm_hr2_cfg bcm_hr2_u0_cfg, bcm_hr2_u1_cfg;
 extern unsigned int bcm_hr2_sdk_ops;
 /* A5: ING/EGR/MMU port number maps (soc_hu2_init_port_mapping). */
 int bcm_hr2_port_maps(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);

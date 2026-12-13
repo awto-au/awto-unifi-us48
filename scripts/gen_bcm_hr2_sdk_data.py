@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""gen_bcm_hr2_sdk_data: register/memory names + unit-0 port map (p2l, GE block/lane, HiGig) for the SDK-derived init -> common/bcm-cmic/bcm_cmic_hr2_sdk_data.h (#233).
+"""gen_bcm_hr2_sdk_data: register/memory names + unit 0 and 1 port maps (p2l, GE block/lane, HiGig) for the SDK-derived init -> common/bcm-cmic/bcm_cmic_hr2_sdk_data.h (#233).
 
 Usage: python3 scripts/gen_bcm_hr2_sdk_data.py [--check]
 - Registers/memories: the subset used by bcm_hr2_sdk_init.c (REGS, MEMS below), names and masks copied from regdb/hr2-regs.h
   so the file builds without regdb (awto-uboot stages common/bcm-cmic only).
-- BCM_HR2_U0_HG_PBMP: logical ports with phy = higig (SDK IS_HG_PORT).
-- BCM_HR2_U0_P2L: phys -> logical, from hwdb/board/ports.toml unit 0 (CPU = phys 0 / logical 0, SDK soc_hu2_get_port_mapping), -1 = unused.
+- BCM_HR2_U<n>_HG_PBMP (n = unit 0, 1): logical ports with phy = higig (SDK IS_HG_PORT).
+- BCM_HR2_U<n>_P2L: phys -> logical, from hwdb/board/ports.toml unit n (CPU = phys 0 / logical 0, SDK soc_hu2_get_port_mapping), -1 = unused.
 - --check: fail if the file on disk differs. Log: tmp/logs/gen_bcm_hr2_sdk_data.log
 """
 import pathlib
@@ -240,42 +240,50 @@ def build() -> str:
         n = SER_L3_DEFIP if mem == "L3_DEFIP" else f"HR2_MEM_{mem}_INDEX_MAX + 1"
         o.append(f"\t{{ HR2_MEM_{mem}_BASE, {n}, {alias}, {md}, {il}, {{ " + ", ".join(f"{{ {a}, {b} }}" for a, b in bits) + " } }, \\")
     o += ["}"]
-    # per-port phys -> logical; entries not in ports.toml stay -1
-    p2l = [-1] * NPHYS
+    for unit in (0, 1):
+        o += unit_macros(unit)
+    o += ["", "#endif", ""]
+    return "\n".join(o)
+
+
+def unit_macros(unit: int) -> list:
+    """BCM_HR2_U<unit>_*: phys -> logical, GE block/lane, TSC blocks, HiGig pbmp of one unit from ports.toml."""
+    p2l = [-1] * NPHYS     # entries not in ports.toml stay -1
     p2l[0] = 0
     hg = 0
     ge = []
     gt1g = False
     for p in hwdb.lite().ports:
-        if p["unit"] == 0:
-            if p2l[p["phys"]] != -1:
-                sys.exit(f"phys {p['phys']} used twice in ports.toml unit 0")
-            p2l[p["phys"]] = p["logical"]
-            if p["phy"] == "higig":
-                hg |= 1 << p["logical"]
-            if p["phys"] >= XL_PHYS0:
-                gt1g |= p["phy"] == "higig" or p.get("speed_cap", 10000) > 1000   # SDK port_speed_max > 1000
-            else:
-                m = re.fullmatch(r"QSGMII(\d) lane (\d)", p["lane"])
-                if not m:
-                    sys.exit(f"port {p['logical']}: lane '{p['lane']}' is not 'QSGMII<n> lane <m>'")
-                ge.append((p["logical"], GPORT_BLK0 + int(m.group(1)), int(m.group(2))))
+        if p["unit"] != unit:
+            continue
+        if p2l[p["phys"]] != -1:
+            sys.exit(f"phys {p['phys']} used twice in ports.toml unit {unit}")
+        p2l[p["phys"]] = p["logical"]
+        if p["phy"] == "higig":
+            hg |= 1 << p["logical"]
+        if p["phys"] >= XL_PHYS0:
+            gt1g |= p["phy"] == "higig" or p.get("speed_cap", 10000) > 1000   # SDK port_speed_max > 1000
+        else:
+            m = re.fullmatch(r"QSGMII(\d) lane (\d)", p["lane"])
+            if not m:
+                sys.exit(f"port {p['logical']}: lane '{p['lane']}' is not 'QSGMII<n> lane <m>'")
+            ge.append((p["logical"], GPORT_BLK0 + int(m.group(1)), int(m.group(2))))
     ge.sort()
-    o += ["", "/* GE ports of unit 0: { logical, S-channel block (GPORT0 = %d), lane } from ports.toml 'QSGMII<n> lane <m>' */" % GPORT_BLK0,
-          "#define BCM_HR2_U0_GE_N\t%d" % len(ge), "#define BCM_HR2_U0_GE { \\"]
+    u = f"BCM_HR2_U{unit}_"
+    o = ["", f"/* GE ports of unit {unit}: {{ logical, S-channel block (GPORT0 = {GPORT_BLK0}), lane }} from ports.toml 'QSGMII<n> lane <m>' */",
+         f"#define {u}GE_N\t{len(ge)}", f"#define {u}GE {{ \\"]
     o += [f"\t{{ {a}, {b}, {c} }}," + " \\" for a, b, c in ge]
-    o += ["}", "", "/* TSC (XLPORT) physical ports start here, 4 per block (block %d + n) */" % XLPORT_BLK0,
-          "#define BCM_HR2_U0_XL_PHYS0\t%d" % XL_PHYS0, "#define BCM_HR2_U0_XL_NBLK\t%d" % ((max(i for i, x in enumerate(p2l) if x != -1) - XL_PHYS0) // 4 + 1),
+    o += ["}", "", f"/* TSC (XLPORT) physical ports start here, 4 per block (block {XLPORT_BLK0} + n) */",
+          f"#define {u}XL_PHYS0\t{XL_PHYS0}",
+          f"#define {u}XL_NBLK\t{(max(i for i, x in enumerate(p2l) if x != -1) - XL_PHYS0) // 4 + 1}",
           "/* any TSC port above 1G (SDK port_speed_max > 1000: HiGig, or xe without speed_cap) */",
-          "#define BCM_HR2_U0_TSC_GT1G\t%d" % gt1g]
-    o += ["", "/* logical ports in HiGig mode (ports.toml phy = higig) */", "#define BCM_HR2_U0_HG_PBMP\t0x%08x" % hg,
-          "", "/* phys -> logical, unit 0 (OpenBCM p2l_mapping_24_2_2); index = physical port, -1 = unused */",
-          "#define BCM_HR2_U0_P2L_N\t%d" % NPHYS,
-          "#define BCM_HR2_U0_P2L { \\"]
+          f"#define {u}TSC_GT1G\t{int(gt1g)}"]
+    o += ["", "/* logical ports in HiGig mode (ports.toml phy = higig) */", f"#define {u}HG_PBMP\t0x{hg:08x}",
+          "", f"/* phys -> logical, unit {unit} (OpenBCM p2l_mapping_24_2_2); index = physical port, -1 = unused */",
+          f"#define {u}P2L_N\t{NPHYS}", f"#define {u}P2L {{ \\"]
     for i in range(0, NPHYS, 8):
         o.append("\t" + ", ".join(str(x) for x in p2l[i:i + 8]) + ("," if i + 8 < NPHYS else "") + " \\")
-    o += ["}", "", "#endif", ""]
-    return "\n".join(o)
+    return o + ["}"]
 
 
 def main() -> int:

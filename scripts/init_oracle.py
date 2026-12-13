@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """init_oracle: offline oracle for the chip init (#233): final register/memory state of ours vs the stock trace.
 
-Usage: python3 scripts/init_oracle.py stock [--upto PHASE] [--dump FILE]
+Usage: python3 scripts/init_oracle.py stock [--unit 0|1] [--upto PHASE] [--dump FILE]
        python3 scripts/init_oracle.py ours  [--src FILE] [--entry FN] [--mask HEX] [--preload FILE]
        python3 scripts/init_oracle.py diff  [--src FILE ...] [--upto PHASE] [--phases A10,A11] [--explain-filter] [--allow FILE] [--verbose]
 - stock: unit-0 trace tmp/schan_stock_init.log -> {(kind, blk, addr): words}, last write wins; named via regdb/, phased via init_phases.PHASES markers.
@@ -12,6 +12,8 @@ Usage: python3 scripts/init_oracle.py stock [--upto PHASE] [--dump FILE]
   dropped by the replay filter of gen_bcm_hr2_init.py (reimplemented here; also checks ours == the filtered-stock model exactly).
 - --upto: stock state as of the end of that phase. --phases: only keys whose last stock write is in those phases (ours-only keys stay).
 - Mock reads: preload (scripts/init_oracle_preload.txt + --preload) > last written value > regdb reset value (rst_lo/rst_hi, gen + per-port registers; build_ours writes them as "rst" lines) > 0, DONE bits (ING_HW_RESET_CONTROL_2 / EGR_HW_RESET_CONTROL_1) always set, no read blocks.
+- --unit 1: same against the unit-1 rows of the trace (BCM53346); entry bcm_hr2_u1_cold_init, replay filter of the unit-1 header (XLPORT0 kept,
+  late tables after seq 82416), sub-phase windows mapped from unit 0 by op alignment (align_u1).
 - Inputs: tmp/*.log are found in this checkout or the main checkout (worktrees). Log: tmp/logs/init_oracle.log; table: tmp/logs/init_oracle_diff.tsv
 """
 import argparse
@@ -30,6 +32,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 WRITE = {0x0d: "R", 0x09: "M"}
 SEQ_LO = 1108            # gen_bcm_hr2_init.py: first write of the unit-0 trace
 MEM_SEQ_HI = 59000       # gen_bcm_hr2_init.py: tables after this are runtime churn
+U1_SEQ_OFF = 24523 - 1108   # unit 1 runs the same init this many seqs later (gen_bcm_hr2_init.py --unit 1)
 DEFAULT_SRC = ["common/bcm-cmic/bcm_cmic_hr2_init.c", "common/bcm-cmic/bcm_hr2_sdk_init.c"]
 DEFAULT_MASK = 0x1015f   # BCM_HR2_INIT_ALL | BCM_HR2_INIT_FORCE
 # Same patterns as gen_bcm_hr2_init.py; kept in sync by tests (validate step), not imported (module-level argv parsing there).
@@ -126,11 +129,11 @@ class Op(collections.namedtuple("Op", "seq kind blk addr words")):
         return (self.kind, self.blk, self.addr)
 
 
-def load_stock():
+def load_stock(unit=0):
     ops = []
     for ln in data_file("tmp/schan_stock_init.log").read_text().splitlines():
         f = ln.split()
-        if len(f) < 5 or f[2] != "u0":
+        if len(f) < 5 or f[2] != f"u{unit}":
             continue
         hdr, addr = int(f[3], 16), int(f[4], 16)
         op, blk = hdr >> 26, (hdr >> 20) & 0x3f
@@ -140,7 +143,7 @@ def load_stock():
     return ops
 
 
-def assign_phases(ops, namer):
+def assign_phases(ops, namer, unit=0):
     """Phase of every op: first op named like the marker (in order, after the previous marker) starts the phase."""
     import init_phases  # noqa: PLC0415 - heavy import (hwdb), only needed here
     names = [namer.name(o.kind, o.blk, o.addr) for o in ops]
@@ -156,7 +159,7 @@ def assign_phases(ops, namer):
         for i in range(k, end):
             ph[i] = pid
     ids = [p for p, _k in starts]
-    for sid, base, lo, hi, only in SUBPHASES:     # sub-ranges of a phase (stock seq window, optional names), ids follow their base phase
+    for sid, base, lo, hi, only in (SUBPHASES if unit == 0 else subphases_u1()):     # sub-ranges of a phase (stock seq window, optional names), ids follow their base phase
         for i, o in enumerate(ops):
             if ph[i] == base and lo <= o.seq <= hi and (only is None or (only(namer.name(o.kind, o.blk, o.addr), o) if callable(only) else namer.name(o.kind, o.blk, o.addr) in only)):
                 ph[i] = sid
@@ -165,16 +168,55 @@ def assign_phases(ops, namer):
     return ph, ids
 
 
-def filter_reasons(ops):
-    """Per op: why gen_bcm_hr2_init.py (unit 0) drops it, or '' if kept. TOP names from regdb by block, as there."""
+_SUB_U1 = []
+
+
+def align_u1():
+    """Stock write ops of unit 0 and 1 aligned (difflib over kind/blk/addr/words): u0 write ordinal -> u1 write ordinal, plus both seq lists."""
+    import difflib  # noqa: PLC0415
+    a, b = load_stock(0), load_stock(1)
+    ka, kb = [o[1:] for o in a], [o[1:] for o in b]
+    sm = difflib.SequenceMatcher(None, ka, kb, autojunk=False)
+    return a, b, sm.get_matching_blocks()
+
+
+def subphases_u1():
+    """SUBPHASES with the seq windows mapped to the unit-1 trace: window start/end = the aligned unit-1 op of the unit-0 window's first/last op."""
+    if _SUB_U1:
+        return _SUB_U1
+    import bisect  # noqa: PLC0415
+    a, b, blocks = align_u1()
+    seqs_a = [o.seq for o in a]
+    starts = [m.a for m in blocks]
+
+    def to_b(i, forward):
+        k = bisect.bisect_right(starts, i) - 1
+        if k >= 0 and i < blocks[k].a + blocks[k].size:
+            return blocks[k].b + (i - blocks[k].a)
+        if forward:     # next matched op after i
+            return blocks[k + 1].b if k + 1 < len(blocks) else len(b) - 1
+        return blocks[k].b + blocks[k].size - 1 if k >= 0 else 0
+
+    for sid, base, lo, hi, only in SUBPHASES:
+        ia = bisect.bisect_left(seqs_a, lo)
+        ja = bisect.bisect_right(seqs_a, hi) - 1
+        _SUB_U1.append((sid, base, b[to_b(ia, True)].seq, b[to_b(ja, False)].seq, only))
+    return _SUB_U1
+
+
+def filter_reasons(ops, unit=0):
+    """Per op: why gen_bcm_hr2_init.py drops it, or '' if kept. TOP names from regdb by block, as there. Unit 1 keeps XLPORT0 (blk 5)."""
     _mems, regs = ss.load_names()
     memcount = collections.Counter((o.blk, o.addr >> 12) for o in ops if o.kind == "M")
+    namer = Namer() if unit else None
     out = []
     for o in ops:
         r = ""
-        if o.blk in (3, 4, 5, 6, 19):
+        if o.blk in ((3, 4, 6, 19) if unit else (3, 4, 5, 6, 19)):
             r = "blk 3/4/5/6/19 (GPORT1/2, XLPORT, SER)"
-        elif o.kind == "M" and o.seq > MEM_SEQ_HI:
+        elif unit and o.blk == 5 and _counter_op(namer.name(o.kind, o.blk, o.addr), o):
+            r = "XLMAC statistics clear (zero after the chip reset)"
+        elif o.kind == "M" and o.seq > (MEM_SEQ_HI + U1_SEQ_OFF if unit else MEM_SEQ_HI):
             r = "late table (runtime churn, seq > 59000)"
         elif o.blk == 10 and o.addr == 0x46002700:
             r = "EPC_LINK_BMAP_64 (driver sets its own bits)"
@@ -284,7 +326,7 @@ def allowed(allow, name, key):
 def cmd_stock(a, ops, phases, namer, ph_ids):
     st = final_state(ops, phases, a.upto)
     cnt = collections.Counter(v[1] for v in st.values())
-    say(f"stock u0: {len(ops)} write ops, {len(st)} final keys (R {sum(k[0] == 'R' for k in st)}, M {sum(k[0] == 'M' for k in st)}); phases found: {' '.join(ph_ids)}")
+    say(f"stock u{a.unit}: {len(ops)} write ops, {len(st)} final keys (R {sum(k[0] == 'R' for k in st)}, M {sum(k[0] == 'M' for k in st)}); phases found: {' '.join(ph_ids)}")
     say("keys per phase (phase of last write): " + ", ".join(f"{p or '-'}={cnt[p]}" for p in [""] + ph_ids if cnt[p]))
     if a.dump:
         with open(a.dump, "w") as f:
@@ -301,7 +343,7 @@ def cmd_ours(a):
 
 
 def cmd_diff(a, ops, phases, namer, ph_ids):
-    reasons = filter_reasons(ops)
+    reasons = filter_reasons(ops, a.unit)
     stock = final_state(ops, phases, a.upto)
     ours = cmd_ours(a)
     only_ph = set(a.phases.split(",")) if a.phases else None
@@ -354,7 +396,7 @@ def cmd_diff(a, ops, phases, namer, ph_ids):
         table.setdefault(ph, collections.Counter())[cat] += 1
         if cat != "identical" and not expl:
             table[ph]["unexplained"] += 1
-    say(f"\n=== diff vs stock u0 (upto={a.upto or 'all'}, phases={a.phases or 'all'}, filter model={'on' if a.explain_filter else 'off'}) ===")
+    say(f"\n=== diff vs stock u{a.unit} (upto={a.upto or 'all'}, phases={a.phases or 'all'}, filter model={'on' if a.explain_filter else 'off'}) ===")
     say(f"{'phase':6} {'identical':>9} {'differs':>8} {'only_stock':>10} {'only_ours':>9} {'unexplained':>11}")
     tot = collections.Counter()
     for ph in ph_ids + ["-"]:
@@ -392,7 +434,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("mode", choices=("stock", "ours", "diff"))
     ap.add_argument("--src", nargs="+", default=DEFAULT_SRC, help="C file(s) built with the mock")
-    ap.add_argument("--entry", default="bcm_hr2_u0_cold_init")
+    ap.add_argument("--unit", type=int, choices=(0, 1), default=0, help="stock unit of the trace (1 = BCM53346)")
+    ap.add_argument("--entry", help="default bcm_hr2_u<unit>_cold_init")
     ap.add_argument("--mask", default=f"{DEFAULT_MASK:x}", help="hex mask passed to the entry")
     ap.add_argument("--preload", help="mock preload file (see tools/init_oracle_mock.c)")
     ap.add_argument("--upto", help="stock state as of the end of this phase id")
@@ -402,12 +445,13 @@ def main():
     ap.add_argument("--dump")
     ap.add_argument("--verbose", action="store_true")
     a = ap.parse_args()
+    a.entry = a.entry or f"bcm_hr2_u{a.unit}_cold_init"
     if a.mode == "ours":
         cmd_ours(a)
         return 0
     namer = Namer()
-    ops = load_stock()
-    phases, ph_ids = assign_phases(ops, namer)
+    ops = load_stock(a.unit)
+    phases, ph_ids = assign_phases(ops, namer, a.unit)
     PHASE_IDS[:] = ph_ids
     if a.mode == "stock":
         cmd_stock(a, ops, phases, namer, ph_ids)

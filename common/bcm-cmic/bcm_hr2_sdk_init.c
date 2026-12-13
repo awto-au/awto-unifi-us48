@@ -74,6 +74,20 @@ const struct bcm_hr2_cfg bcm_hr2_u0_cfg = {
 	.blks = BIT(2),			/* GPORT0 only: the replay kept no GPORT1/2 or XLPORT writes (dropped-write groups) */
 };
 
+/* Unit 1 = BCM53346: same port map and HiGig ports as unit 0 (ports.toml); XLPORT0 holds xe49/xe50. */
+const struct bcm_hr2_cfg bcm_hr2_u1_cfg = {
+	.p2l = (const s8[])BCM_HR2_U1_P2L,
+	.nphys = BCM_HR2_U1_P2L_N,
+	.hg_pbmp = BCM_HR2_U1_HG_PBMP,
+	.ge = (const struct bcm_hr2_gport[])BCM_HR2_U1_GE,
+	.nge = BCM_HR2_U1_GE_N,
+	.xl_phys0 = BCM_HR2_U1_XL_PHYS0,
+	.nxl = BCM_HR2_U1_XL_NBLK,
+	.tsc_gt1g = BCM_HR2_U1_TSC_GT1G,
+	.config_id = 1,
+	.blks = BIT(2) | BIT(5),	/* GPORT0 + XLPORT0; GPORT1/2 and XLPORT1 stay with port open / dropped */
+};
+
 unsigned int bcm_hr2_sdk_ops;
 
 struct sdk {
@@ -1304,6 +1318,10 @@ int bcm_hr2_top_reset(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
 	rmw(&s, BLK_TOP, SRR2, 0, HR2_TOP_SOFT_RESET_REG_2_TOP_TS_PLL_RST_L_MASK);
 	rmw(&s, BLK_TOP, SRR2, 0, HR2_TOP_SOFT_RESET_REG_2_TOP_TS_PLL_POST_RST_L_MASK);
 	mdelay(TOP_STEP_MS);
+	if (u->cps_pending) {		/* CMIC_CPS_RESET: stock's place, before EP/IP/MMU come out of reset (#78, #106) */
+		u->cps_pending = false;
+		u->pre_top_release(u);
+	}
 	rmw(&s, BLK_TOP, SRR, 0, HR2_TOP_SOFT_RESET_REG_TOP_EP_RST_L_MASK | HR2_TOP_SOFT_RESET_REG_TOP_IP_RST_L_MASK | HR2_TOP_SOFT_RESET_REG_TOP_MMU_RST_L_MASK);
 	mdelay(TOP_STEP_MS);
 	/* PVTMON reset (:14914-14933) */

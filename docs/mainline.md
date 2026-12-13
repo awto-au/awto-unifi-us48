@@ -49,7 +49,7 @@
 
 - `us48_cmic` (core + unit 0 ge1-ge24) and `us48_cmic_xe` (unit 1 ge25-ge48, xe49/xe50) are reloadable on the fly; copper ports are brought up at their first `ip link set up`.
 - Every load resets the chip and runs the full cold init, whatever state it is in (no ring-map guard: `BCM_HR2_INIT_FORCE`; awto-uboot keeps its guard). A load briefly resets the switch: traffic drops (ge1 = ssh), expected.
-  - Unit 0: `bcm_hr2_u0_cold_init` (stock write list), unit 1: `bcm_hr2_u1_cold_init` with the minimum list `bcm_cmic_hr2_init1_min_data.h` (5541 ops, `scripts/gen_bcm_hr2_init1_min.py` from `init_phases.py --emit-min`).
+  - Unit 0: `bcm_hr2_u0_cold_init` (stock write list), unit 1: `bcm_hr2_u1_cold_init` = the same SDK hooks with `bcm_hr2_u1_cfg` + 82 XLPORT ops (`bcm_cmic_hr2_init1_data.h`, `gen_bcm_hr2_init.py --unit 1`, docs/sdk-init-map.md).
   - Order: abort both DMA channels (logged as "left by bootloader" if one was running), TOP reset + cold init, credit release (`bcm_hr2_dma_init`), rings, ports.
 - Unload (`rmmod`): link work cancelled, netdevs unregistered (ndo_stop stops the poll timer, NAPI, both channels), both channels aborted and `DMA_DESC` cleared, skb pool purged; rings and netdev memory freed by devres afterwards. A self-check at the end logs `unbind self-check` (and `WARN`s) if DMA_CTRL/STAT, `nopen`, the TX ring or the skb pool are not clean. Reboot/shutdown keeps `us48_quiesce`.
 - Board 2026-11-16 (#78, normal profile):

@@ -2382,4 +2382,52 @@
 	29, -1 \
 }
 
+/* GE ports of unit 1: { logical, S-channel block (GPORT0 = 2), lane } from ports.toml 'QSGMII<n> lane <m>' */
+#define BCM_HR2_U1_GE_N	24
+#define BCM_HR2_U1_GE { \
+	{ 2, 2, 7 }, \
+	{ 3, 2, 6 }, \
+	{ 4, 2, 5 }, \
+	{ 5, 2, 4 }, \
+	{ 6, 2, 3 }, \
+	{ 7, 2, 2 }, \
+	{ 8, 2, 1 }, \
+	{ 9, 2, 0 }, \
+	{ 10, 3, 0 }, \
+	{ 11, 3, 1 }, \
+	{ 12, 3, 2 }, \
+	{ 13, 3, 3 }, \
+	{ 14, 3, 4 }, \
+	{ 15, 3, 5 }, \
+	{ 16, 3, 6 }, \
+	{ 17, 3, 7 }, \
+	{ 18, 4, 0 }, \
+	{ 19, 4, 1 }, \
+	{ 20, 4, 2 }, \
+	{ 21, 4, 3 }, \
+	{ 22, 4, 4 }, \
+	{ 23, 4, 5 }, \
+	{ 24, 4, 6 }, \
+	{ 25, 4, 7 }, \
+}
+
+/* TSC (XLPORT) physical ports start here, 4 per block (block 5 + n) */
+#define BCM_HR2_U1_XL_PHYS0	26
+#define BCM_HR2_U1_XL_NBLK	2
+/* any TSC port above 1G (SDK port_speed_max > 1000: HiGig, or xe without speed_cap) */
+#define BCM_HR2_U1_TSC_GT1G	1
+
+/* logical ports in HiGig mode (ports.toml phy = higig) */
+#define BCM_HR2_U1_HG_PBMP	0x30000000
+
+/* phys -> logical, unit 1 (OpenBCM p2l_mapping_24_2_2); index = physical port, -1 = unused */
+#define BCM_HR2_U1_P2L_N	34
+#define BCM_HR2_U1_P2L { \
+	0, -1, 9, 8, 7, 6, 5, 4, \
+	3, 2, 10, 11, 12, 13, 14, 15, \
+	16, 17, 18, 19, 20, 21, 22, 23, \
+	24, 25, 26, -1, 27, -1, 28, -1, \
+	29, -1 \
+}
+
 #endif

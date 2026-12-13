@@ -1,17 +1,23 @@
 // Oracle entries for scripts/init_oracle_phase.py: one SDK hook alone (no replay). ORACLE_FULL = all GPORT/XLPORT blocks + EPC_LINK.
 #include "bcm_cmic.h"
 
+#ifdef ORACLE_UNIT1
+#define ORACLE_CFG bcm_hr2_u1_cfg
+#else
+#define ORACLE_CFG bcm_hr2_u0_cfg
+#endif
+
 static const struct bcm_hr2_cfg *cfg(void)
 {
 #ifdef ORACLE_FULL
 	static struct bcm_hr2_cfg full;
 
-	full = bcm_hr2_u0_cfg;
+	full = ORACLE_CFG;
 	full.blks = ~0U;
 	full.epc_link = true;
 	return &full;
 #else
-	return &bcm_hr2_u0_cfg;
+	return &ORACLE_CFG;
 #endif
 }
 
