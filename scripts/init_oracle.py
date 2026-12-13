@@ -43,7 +43,8 @@ SUBPHASES = [
                                  "MMU_IPMC_GROUP_TBL4", "MMU_IPMC_GROUP_TBL5", "MMU_IPMC_VLAN_TBL", "MISCCONFIG")),   # bcm_fb_ipmc_repl_init
     ("B6d", "B6", 20962, 20975, ("EGR_IPMC_CFG2",)),
     ("B6e", "B6", 19695, 19747, ("PORT_TAB", "EGR_PORT", "EFP_METER_CONTROL", "AUX_ARB_CONTROL_2")),   # _bcm_field_hu_init tail
-    ("B6f", "B6", 19858, 19975, ("PORT_TAB",)),                                                       # L3 / IPMC port enables                                                  # bcm_esw_ipmc_egress_port_init
+    ("B6f", "B6", 19858, 19975, ("PORT_TAB",)),
+    ("B6g", "B6", 23016, 24452, None),                                                                # MMU limits by port class                                                       # L3 / IPMC port enables                                                  # bcm_esw_ipmc_egress_port_init
 ]
 LOG = ROOT / "tmp/logs/init_oracle.log"
 TSV = ROOT / "tmp/logs/init_oracle_diff.tsv"

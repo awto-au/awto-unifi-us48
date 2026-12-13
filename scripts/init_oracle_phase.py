@@ -18,7 +18,7 @@ from _cli import help_guard  # noqa: E402
 
 # Register state left by the previous phase (hooks run alone here); other reads: regdb reset values + scripts/init_oracle_preload.txt.
 # A11, B2, B3, B5: pre-state = the stock state (last write of every key) before the phase's first op, as "rst" lines (below written values).
-SEEDED = ("A11", "B1", "B2", "B3", "B4", "B5", "B6a", "B6b", "B6c", "B6d", "B6e", "B6f")
+SEEDED = ("A11", "B1", "B2", "B3", "B4", "B5", "B6a", "B6b", "B6c", "B6d", "B6e", "B6f", "B6g")
 PRELOAD = {
     "A5": "",
     "A7": "",
@@ -26,7 +26,7 @@ PRELOAD = {
     "A9": "12 02025a00 1d61\n",           # MISCCONFIG after A7 (METERING_CLK_EN)
     "A10": "12 02025a00 1d6d\n",          # MISCCONFIG after A9 (SKIDMARKER = 3)
     "A11": "", "B1": "", "B2": "", "B3": "", "B4": "", "B5": "",
-    "A4": "", "B6a": "", "B6b": "", "B6c": "", "B6d": "", "B6e": "", "B6f": "",
+    "A4": "", "B6a": "", "B6b": "", "B6c": "", "B6d": "", "B6e": "", "B6f": "", "B6g": "",
 }
 
 
@@ -42,7 +42,7 @@ def seed_lines(ops, ph, p):
 def main() -> int:
     args = [a for a in sys.argv[1:] if a != "--full"]
     full = "--full" in sys.argv
-    phases = (args[0] if args else "A4,A5,A7,A8,A9,A10,A11,B1,B2,B3,B4,B5,B6a,B6b,B6c,B6d,B6e,B6f").split(",")
+    phases = (args[0] if args else "A4,A5,A7,A8,A9,A10,A11,B1,B2,B3,B4,B5,B6a,B6b,B6c,B6d,B6e,B6f,B6g").split(",")
     io.BUILD.mkdir(parents=True, exist_ok=True)
     ops = io.load_stock()
     ph, _ids = io.assign_phases(ops, io.Namer())

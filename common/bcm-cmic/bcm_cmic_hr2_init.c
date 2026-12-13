@@ -38,7 +38,7 @@ static void init_delay(u32 h)
 }
 
 enum { HOOK_A5, HOOK_A7, HOOK_A8, HOOK_A9, HOOK_A10, HOOK_A11, HOOK_B1, HOOK_B2, HOOK_B3, HOOK_B4, HOOK_B5,
-       HOOK_A4, HOOK_B6A, HOOK_B6B, HOOK_B6C, HOOK_B6D, HOOK_B6E, HOOK_B6F };	/* index in the marker = gen_bcm_hr2_init.py HOOKS */
+       HOOK_A4, HOOK_B6A, HOOK_B6B, HOOK_B6C, HOOK_B6D, HOOK_B6E, HOOK_B6F, HOOK_B6G };	/* index in the marker = gen_bcm_hr2_init.py HOOKS */
 static int (*const hr2_hooks[])(struct bcm_cmic_unit *, const struct bcm_hr2_cfg *) = {
 	[HOOK_A5] = bcm_hr2_port_maps,
 	[HOOK_A7] = bcm_hr2_core_misc,
@@ -58,6 +58,7 @@ static int (*const hr2_hooks[])(struct bcm_cmic_unit *, const struct bcm_hr2_cfg
 	[HOOK_B6D] = bcm_hr2_ipmc_egress_port_init,
 	[HOOK_B6E] = bcm_hr2_field_enable,
 	[HOOK_B6F] = bcm_hr2_l3_port_enable,
+	[HOOK_B6G] = bcm_hr2_mmu_classes,
 };
 
 /* Runs hook h; returns failed ops, adds the ops issued to *n. */

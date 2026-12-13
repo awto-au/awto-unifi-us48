@@ -1401,3 +1401,85 @@ int bcm_hr2_l3_port_enable(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cf
 	}
 	return s.bad;
 }
+
+/* ---- B6g: MMU limits by port class (the application's MMU settings after bcm_hu_cosq_init) ---- */
+
+/* Per-class stock values, SDK function not located: one set per class (CPU, Ethernet, HiGig). Reset limits are 75 % (floor) of the set limits. */
+struct mmu_class {
+	u16 ibp_cell, ibp_pkt;
+	u16 hol[8];		/* HOLCOSPKTSETLIMIT per cos */
+	u16 lwm[8];		/* LWMCOSCELLSETLIMIT set per cos */
+	u16 cellmax, dyn;	/* HOLCOSCELLMAXLIMIT, DYNCELLLIMIT set (same for every cos) */
+	bool e2e_ibp;		/* E2EFC set/reset = the IBP limits (plus PARITY bit on HiGig), else 0x3fff/0x2fff */
+};
+
+#define MMU_RESET(x)	((x) * 3 / 4)
+#define MMU_E2E_DISC	12286		/* stock: HU2_MMU_TOTAL_CELLS - 2, cells and packets */
+
+static const struct mmu_class mmu_cpu = {
+	.ibp_cell = 0x3fff, .ibp_pkt = 0x3fff, .hol = { 103, 103, 103, 103, 103, 103, 64, 64 },
+	.lwm = { 12, 12, 12, 12, 24, 24, 24, 24 }, .cellmax = 129, .dyn = 129,
+};
+static const struct mmu_class mmu_eth = {
+	.ibp_cell = 344, .ibp_pkt = 276, .hol = { [0 ... 7] = 1382 }, .lwm = { [0 ... 7] = 12 }, .cellmax = 1722, .dyn = 1914, .e2e_ibp = true,
+};
+static const struct mmu_class mmu_hg = {
+	.ibp_cell = 1638, .ibp_pkt = 1638, .hol = { [0 ... 7] = 1382 }, .lwm = { [0 ... 7] = 24 }, .cellmax = 3828, .dyn = 3828, .e2e_ibp = true,
+};
+
+static u32 e2e_val(u32 pkt, u32 cell, bool parity)
+{
+	return e2efc_limit(pkt, cell) | (parity ? HR2_E2EFC_CNT_SET_LIMIT_PARITY_MASK : 0);
+}
+
+int bcm_hr2_mmu_classes(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+	u32 pbm = pbmp_all(cfg), port, cos, lwm_sum = 0, tot, val;
+	const struct mmu_class *c;
+	bool hg;
+
+	for (port = 0; port < NUM_PORT; port++)
+		if (pbm & BIT(port)) {
+			c = !port ? &mmu_cpu : (cfg->hg_pbmp & BIT(port)) ? &mmu_hg : &mmu_eth;
+			for (cos = 0; cos < HU2_MMU_NUM_COS; cos++)
+				lwm_sum += c->lwm[cos];
+		}
+	tot = HU2_MMU_TOTAL_CELLS - 1 - lwm_sum;	/* stock: every static cell taken off, one cell kept back */
+	wreg(&s, BLK_MMU, HR2_TOTALDYNCELLSETLIMIT_OFFS, FIELD_PREP(HR2_TOTALDYNCELLSETLIMIT_TOTALDYNCELLSETLIMIT_MASK, tot));
+	wreg(&s, BLK_MMU, HR2_TOTALDYNCELLRESETLIMIT_OFFS, FIELD_PREP(HR2_TOTALDYNCELLRESETLIMIT_TOTALDYNCELLRESETLIMIT_MASK, MMU_RESET(tot)));
+	for (port = 0; port < NUM_PORT; port++) {
+		if (!(pbm & BIT(port)))
+			continue;
+		hg = cfg->hg_pbmp & BIT(port);
+		c = !port ? &mmu_cpu : hg ? &mmu_hg : &mmu_eth;
+		wreg(&s, BLK_MMU, PORT_REG(IBPCELLSETLIMIT, port), FIELD_PREP(HR2_IBPCELLSETLIMIT_CELLSETLIMIT_MASK, c->ibp_cell));
+		wreg(&s, BLK_MMU, PORT_REG(IBPPKTSETLIMIT, port), FIELD_PREP(HR2_IBPPKTSETLIMIT_PKTSETLIMIT_MASK, c->ibp_pkt));
+		wreg(&s, BLK_MMU, PORT_REG(IBPDISCARDSETLIMIT, port), FIELD_PREP(HR2_IBPDISCARDSETLIMIT_DISCARDSETLIMIT_MASK, MMU_E2E_DISC));
+		if (c->e2e_ibp) {
+			wreg(&s, BLK_MMU, GEN_IDX(E2EFC_CNT_SET_LIMIT, port), e2e_val(c->ibp_pkt, c->ibp_cell, hg));
+			wreg(&s, BLK_MMU, GEN_IDX(E2EFC_CNT_RESET_LIMIT, port), e2e_val(MMU_RESET(c->ibp_pkt), MMU_RESET(c->ibp_cell), hg));
+		} else {
+			wreg(&s, BLK_MMU, GEN_IDX(E2EFC_CNT_SET_LIMIT, port), e2e_val(0x3fff, 0x3fff, false));
+			wreg(&s, BLK_MMU, GEN_IDX(E2EFC_CNT_RESET_LIMIT, port), e2e_val(0x2fff, 0x2fff, false));
+		}
+		wreg(&s, BLK_MMU, GEN_IDX(E2EFC_CNT_DISC_LIMIT, port), e2e_val(MMU_E2E_DISC, MMU_E2E_DISC, true));
+		for (cos = 0; cos < HU2_MMU_NUM_COS; cos++) {
+			wreg(&s, BLK_MMU, PORT_COS(HOLCOSPKTSETLIMIT, cos, port), FIELD_PREP(HR2_HOLCOSPKTSETLIMIT_PKTSETLIMIT_MASK, c->hol[cos]));
+			wreg(&s, BLK_MMU, PORT_COS(HOLCOSPKTRESETLIMIT, cos, port),
+			     FIELD_PREP(HR2_HOLCOSPKTRESETLIMIT_PKTRESETLIMIT_MASK, MMU_RESET(c->hol[cos])));
+			wreg(&s, BLK_MMU, PORT_COS(LWMCOSCELLSETLIMIT, cos, port),
+			     FIELD_PREP(HR2_LWMCOSCELLSETLIMIT_CELLSETLIMIT_MASK, c->lwm[cos]) |
+			     FIELD_PREP(HR2_LWMCOSCELLSETLIMIT_CELLRESETLIMIT_MASK, MMU_RESET(c->lwm[cos])));
+			wreg(&s, BLK_MMU, PORT_COS(HOLCOSCELLMAXLIMIT, cos, port),
+			     FIELD_PREP(HR2_HOLCOSCELLMAXLIMIT_CELLMAXLIMIT_MASK, c->cellmax) |
+			     FIELD_PREP(HR2_HOLCOSCELLMAXLIMIT_CELLMAXRESUMELIMIT_MASK, MMU_RESET(c->cellmax)));
+		}
+		wreg(&s, BLK_MMU, PORT_REG(DYNCELLLIMIT, port),
+		     FIELD_PREP(HR2_DYNCELLLIMIT_DYNCELLSETLIMIT_MASK, c->dyn) | FIELD_PREP(HR2_DYNCELLLIMIT_DYNCELLRESETLIMIT_MASK, MMU_RESET(c->dyn)));
+	}
+	val = rreg(&s, BLK_MMU, HR2_MISCCONFIG_OFFS) & ~HR2_MISCCONFIG_SKIDMARKER_MASK;	/* tail of _bcm_hu_cosq_config_set (:2810) */
+	wreg(&s, BLK_MMU, HR2_MISCCONFIG_OFFS, val | HR2_MISCCONFIG_DYNAMIC_MEMORY_EN_MASK | HR2_MISCCONFIG_HOL_CELL_SOP_DROP_EN_MASK |
+	     FIELD_PREP(HR2_MISCCONFIG_SKIDMARKER_MASK, 3));
+	return s.bad;
+}
