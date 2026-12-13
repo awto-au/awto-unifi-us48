@@ -4,7 +4,8 @@ Stock enables the SER (soft-error) engine for 7 IPIPE TCAM ranges at init. We re
 
 ## Files
 
-- `scripts/gen_ser_tcam.py` -> `kernel/us48-cmic/us48_cmic_ser_tcam_data.h` (from `tmp/bde_stock_init.log`; fails unless u0 and u1 traces match).
+- `scripts/gen_ser_tcam.py` -> `kernel/us48-cmic/us48_cmic_ser_tcam_data.h`: range table + result layout for the error decoder (from `tmp/bde_stock_init.log`; fails unless u0 and u1 traces match).
+- Setup = `bcm_hr2_ser_init` (`common/bcm-cmic/bcm_hr2_sdk_init.c`, SDK `soc_generic_ser_init`, tables from the SDK arrays, `docs/sdk-init-map.md` row A6); oracle-equal to the stock SER ops.
 - `kernel/us48-cmic/us48_cmic_ser_tcam.c`: setup + poll. Hooks: `us48_ser_tcam_cold` (end of `us48_chip_cold_init`), `us48_ser_tcam_start/stop` (probe tail / `us48_remove_common`).
 
 ## Module parameters (us48_cmic.ko)

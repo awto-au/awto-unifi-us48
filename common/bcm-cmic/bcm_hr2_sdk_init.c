@@ -322,7 +322,7 @@ int bcm_hr2_core_misc(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
 	u32 pulse = SDK_EEE_PULSE_84M, blk, rval;
 	unsigned int i, k;
 
-	/* No TOP_MISC_CONTROL_1.CMIC_TO_CORE_PLL_LOAD write: the stock trace has none (SDK :4096 has it). */
+	/* TOP_MISC_CONTROL_1.CMIC_TO_CORE_PLL_LOAD: hook A7a, which precedes this one in the list. */
 	if (cfg->tsc_gt1g) {
 		RMW_F(&s, BLK_TOP, TOP_CORE_PLL_CTRL4, HR2_TOP_CORE_PLL_CTRL4_OFFS, MSTR_CH0_MDIV, SDK_CORE_MDIV_135M);
 		rmw(&s, BLK_TOP, HR2_TOP_CORE_PLL_CTRL2_OFFS, 0,
@@ -1997,5 +1997,109 @@ int bcm_hr2_hg2_mode(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
 			RMW_F(&s, BLK_EPIPE, EGR_PORT, PORT_REG(EGR_PORT, port), HIGIG2, 1);
 			break;
 		}
+	return s.bad;
+}
+
+/* ---- A6: _soc_hurricane2_parity_enable(unit, TRUE) (hurricane2.c:774) + _soc_hurricane2_tcam_ser_init, tables from the SDK arrays ---- */
+
+struct par_row { u32 ctl, en, grp; };
+struct par_grp { u8 blk; u32 reg; const struct par_row *row; unsigned int n; };
+
+#define PAR_GRP(name, arr) { BCM_HR2_PAR_##name##_BLK, BCM_HR2_PAR_##name##_REG, arr, ARRAY_SIZE(arr) }
+
+#define SER_BLK		19
+#define SER_WORDS	2	/* SER_MEMORY entry, regdb 36 bits */
+#define SDK_SER_CONFIG	1	/* SER_CONFIG_REG: soc_feature_ser_hw_bg_read absent (ser.c:2279), stock value */
+
+/* The XLPORT groups (blk 5+) and the SER block are in cfg->blks only for the full oracle; the replay keeps them in the dropped list. */
+static int parity_enable(struct sdk *s, const struct bcm_hr2_cfg *cfg)
+{
+	static const struct par_row mmu[] = BCM_HR2_PAR_MMU, ep[] = BCM_HR2_PAR_EP, ip0[] = BCM_HR2_PAR_IP0,
+				    ip1[] = BCM_HR2_PAR_IP1, ip2[] = BCM_HR2_PAR_IP2, xlp[] = BCM_HR2_PAR_XLP;
+	static const struct par_grp grps[] = { PAR_GRP(MMU, mmu), PAR_GRP(EP, ep), PAR_GRP(IP0, ip0), PAR_GRP(IP1, ip1), PAR_GRP(IP2, ip2),
+					       PAR_GRP(XLP, xlp) };
+	unsigned int g, i, b;
+
+	for (g = 0; g < ARRAY_SIZE(grps); g++) {
+		const struct par_grp *pg = &grps[g];
+
+		for (b = 0; b < (pg->blk == BLK_XLPORT0 ? cfg->nxl : 1); b++) {		/* SOC_BLOCK_ITER of the group's block type */
+			u32 blk = pg->blk + b, en = 0;
+
+			if (pg->blk == BLK_XLPORT0 && !blk_on(cfg, blk))
+				continue;
+			for (i = 0; i < pg->n; i++) {
+				if (pg->row[i].ctl)
+					rmw(s, blk, pg->row[i].ctl, 0, pg->row[i].en);
+				en |= pg->row[i].grp;
+			}
+			wreg(s, blk, pg->reg, en);
+		}
+	}
+	rmw(s, BLK_MMU, HR2_MISCCONFIG_OFFS, 0, HR2_MISCCONFIG_E2EFC_PARITY_STAT_CLEAR_MASK);
+	rmw(s, BLK_MMU, HR2_MISCCONFIG_OFFS, HR2_MISCCONFIG_E2EFC_PARITY_STAT_CLEAR_MASK,
+	    HR2_MISCCONFIG_PARITY_CHECK_EN_MASK | HR2_MISCCONFIG_E2EFC_PARITY_GEN_EN_MASK);
+	return s->bad;
+}
+
+struct ser_row { u32 base, n; u8 alias, mode, ilv; short bits[4][2]; };
+
+/* soc_generic_ser_init (ser.c:2115) for the parity ranges of the wf TCAM table; SER_MEMORY sections cleared per range, alias ranges share one. */
+int bcm_hr2_ser_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	static const struct ser_row rows[BCM_HR2_SER_N] = BCM_HR2_SER_INFO;
+	u32 sec[BCM_HR2_SER_N], total = 0, valid = 0, zero[SER_WORDS] = { 0 };
+	struct sdk s = { u };
+	unsigned int n, k, i;
+
+	for (n = 0; n < BCM_HR2_SER_N; n++) {
+		const struct ser_row *r = &rows[n];
+		u32 gran = 1 << r->mode, cnt = (r->n * gran + 31) / 32, cfgv;
+
+		if (r->alias == 0xff && total + cnt > HR2_MEM_SER_MEMORY_INDEX_MAX + 1)
+			break;				/* SDK: SER memory full, stop configuring */
+		sec[n] = r->alias == 0xff ? total : sec[r->alias];
+		if (r->alias == 0xff) {
+			for (i = 0; i < cnt; i++)
+				mput(&s, SER_BLK, HR2_MEM_SER_MEMORY_BASE + total + i, zero, SER_WORDS);
+			total += cnt;
+		}
+		wreg(&s, SER_BLK, HR2_SER_RANGE_0_START_OFFS + 0x100 * n, r->base);
+		wreg(&s, SER_BLK, HR2_SER_RANGE_0_END_OFFS + 0x100 * n, r->base + r->n - 1);
+		wreg(&s, SER_BLK, HR2_SER_RANGE_0_ADDR_MASK_OFFS + 0x100 * n, ~0U);	/* range_disable regs absent: :2331 */
+		wreg(&s, SER_BLK, HR2_SER_RANGE_0_RESULT_OFFS + 0x100 * n, sec[n]);
+		valid |= BIT(n);
+		for (k = 0; k < 4; k++)
+			if (r->bits[k][0] != -1)
+				wreg(&s, SER_BLK, HR2_SER_RANGE_0_PROT_WORD_0_OFFS + 0x100 * (4 * n + k),
+				     FIELD_PREP(HR2_SER_RANGE_0_PROT_WORD_0_DATA_START_MASK, r->bits[k][0]) |
+				     FIELD_PREP(HR2_SER_RANGE_0_PROT_WORD_0_DATA_END_MASK, r->bits[k][1]));
+		cfgv = FIELD_PREP(HR2_SER_RANGE_0_CONFIG_BLOCK_MASK, BLK_IPIPE) | FIELD_PREP(HR2_SER_RANGE_0_CONFIG_ACC_TYPE_MASK, 1) |
+		       FIELD_PREP(HR2_SER_RANGE_0_CONFIG_PROT_MODE_MASK, r->mode) | FIELD_PREP(HR2_SER_RANGE_0_CONFIG_INTERLEAVE_MODE_MASK, r->ilv);
+		wreg(&s, SER_BLK, HR2_SER_RANGE_0_CONFIG_OFFS + 0x100 * n, cfgv);	/* PROT_TYPE parity = 0 */
+	}
+	wreg(&s, SER_BLK, HR2_SER_RING_ERR_CTRL_OFFS, 0xf);		/* :2273 */
+	wreg(&s, SER_BLK, HR2_SER_RANGE_ENABLE_OFFS, valid);
+	wreg(&s, SER_BLK, HR2_SER_CONFIG_REG_OFFS, SDK_SER_CONFIG);
+	return s.bad;
+}
+
+int bcm_hr2_parity_enable(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+
+	parity_enable(&s, cfg);
+	if (blk_on(cfg, SER_BLK))
+		s.bad += bcm_hr2_ser_init(u, cfg);
+	return s.bad;
+}
+
+/* A7a: core clock 135 MHz when any TSC port is above 1G (:4095): load bit, then A7 writes the divider. */
+int bcm_hr2_core_pll_load(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+
+	if (cfg->tsc_gt1g)
+		rmw(&s, BLK_TOP, HR2_TOP_MISC_CONTROL_1_OFFS, 0, HR2_TOP_MISC_CONTROL_1_CMIC_TO_CORE_PLL_LOAD_MASK);
 	return s.bad;
 }

@@ -57,6 +57,7 @@ SUBPHASES = [
     ("B6k", "B6", 19827, 19858, None),            # L3 tables init: route flush, black hole / CPU next hop
     ("B6l", "B6", 20976, 21017, None),            # bcm_en_oam_init
     ("B6m", "B6", 21018, 21395, None),            # HiGig port link-up: credit reset, L2 flush, drain, first counter clear
+    ("A7a", "A6", 2074, 2074, ("TOP_MISC_CONTROL_1",)),             # CMIC_TO_CORE_PLL_LOAD, the first op of SDK :4095 (A7 starts at the divider write)
     ("B6n", "B6", 52594, 52595, None),            # HiGig2 encapsulation of the stack port
     ("B6h", "B6", 21396, 22830, _counter_op),     # counter clear: Ethernet ports, then both HiGig ports                                                                # MMU limits by port class                                                       # L3 / IPMC port enables                                                  # bcm_esw_ipmc_egress_port_init
 ]

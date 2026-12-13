@@ -10,6 +10,7 @@ Usage: python3 scripts/gen_bcm_hr2_sdk_data.py [--check]
 """
 import pathlib
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -52,10 +53,13 @@ REGS = ["HOLCOSPKTSETLIMIT", "HOLCOSPKTRESETLIMIT", "HOLCOSMINXQCNT", "LWMCOSCEL
         # A3
         "ING_HW_RESET_CONTROL_1", "ING_HW_RESET_CONTROL_2", "EGR_HW_RESET_CONTROL_0", "EGR_HW_RESET_CONTROL_1", "XLPORT_MAC_CONTROL",
         # A1
+        "SER_RANGE_0_START", "SER_RANGE_0_END", "SER_RANGE_0_ADDR_MASK", "SER_RANGE_0_RESULT", "SER_RANGE_0_PROT_WORD_0", "SER_RANGE_0_CONFIG",
+        "SER_RING_ERR_CTRL", "SER_RANGE_ENABLE", "SER_CONFIG_REG",
         "TOP_PLL_BYP_AND_REFCLK_CONTROL", "TOP_TS_PLL_CTRL_0", "TOP_TS_PLL_CTRL_2", "TOP_TS_PLL_CTRL_3", "TOP_TS_PLL_CTRL_4", "TOP_BS_PLL0_CTRL_0", "TOP_BS_PLL0_CTRL_1", "TOP_BS_PLL0_CTRL_3", "TOP_BS_PLL1_CTRL_0", "TOP_BS_PLL1_CTRL_1", "TOP_BS_PLL1_CTRL_3", "TOP_BROAD_SYNC0_LCPLL_FBDIV_CTRL_0", "TOP_BROAD_SYNC0_LCPLL_FBDIV_CTRL_1", "TOP_BROAD_SYNC1_LCPLL_FBDIV_CTRL_0", "TOP_BROAD_SYNC1_LCPLL_FBDIV_CTRL_1", "TOP_SOFT_RESET_REG", "TOP_SOFT_RESET_REG_2", "TOP_PVTMON_CTRL_0", "TOP_PVTMON_CTRL_1", "TOP_XG_PLL0_CTRL_3", "TOP_XG_PLL1_CTRL_3", "TOP_MISC_CONTROL_1"] + \
        [f"RDBGC{n}_SELECT" for n in range(3)] + [f"TDBGC{n}_SELECT" for n in range(6)] + [f"GE{n}_EEE_CONFIG" for n in range(8)]
 MEMS = ["ING_PHYSICAL_TO_LOGICAL_PORT_NUMBER_MAPPING_TABLE", "MMU_CBPDATA0",
-        "VFP_TCAM", "L2_USER_ENTRY", "L2_USER_ENTRY_ONLY", "L3_DEFIP_ONLY", "FP_TCAM", "FP_GLOBAL_MASK_TCAM", "CPU_COS_MAP_ONLY", "EFP_TCAM"]   # A3 CAM list
+        "VFP_TCAM", "L2_USER_ENTRY", "L2_USER_ENTRY_ONLY", "L3_DEFIP_ONLY", "FP_TCAM", "FP_GLOBAL_MASK_TCAM", "CPU_COS_MAP_ONLY", "EFP_TCAM",
+        "VLAN_SUBNET", "VLAN_SUBNET_ONLY", "SER_MEMORY"]   # A3 CAM list
 MEM_FIELDS = ["PORT_TAB", "IPORT_TABLE", "ING_1588_INGRESS_CTRL", "IARB_TDM_TABLE", "MMU_ARB_TDM_TABLE", "EGR_ENABLE", "MMU_CFAP",   # all macros incl. field BP/LEN and BYTES
               "LPORT_TAB", "EGR_PRI_CNG_MAP", "ING_VLAN_TAG_ACTION_PROFILE", "EGR_VLAN_TAG_ACTION_PROFILE", "ING_VLAN_RANGE",
               "SYSTEM_CONFIG_TABLE", "STG_TAB", "EGR_VLAN_STG", "EGR_VLAN", "VLAN_PROFILE_TAB", "VLAN_PROFILE_2", "VLAN_TAB",
@@ -71,6 +75,103 @@ CTR_GPORT_LAST = "GTX_EEE_LPI_DURATION_COUNTER"   # GRFCS .. this, 64 registers
 GPORT_BLK0 = 2    # S-channel block of GPORT0 (regdb/hr2_blocks.tsv); QSGMII<n> = GPORT<n>
 XLPORT_BLK0 = 5
 XL_PHYS0 = 26     # first TSC physical port (SDK hurricane2.c port map); 4 physical ports per XLPORT block
+
+
+# A6: SDK parity tables (hurricane2.c); block = SOC_BLK_* of the group, 53344 has no field_multi_stage -> wf IP0 table.
+PAR_GROUPS = [("MMU", 12, "MEMFAILINTMASK", "_soc_hu2_mmu_parity_info"), ("EP", 11, "EGR_INTR_ENABLE", "_soc_hu2_ep_parity_info"),
+              ("IP0", 10, "IP0_INTR_ENABLE", "_soc_wf_ip0_parity_info"), ("IP1", 10, "IP1_INTR_ENABLE", "_soc_hu2_ip1_parity_info"),
+              ("IP2", 10, "IP2_INTR_ENABLE", "_soc_hu2_ip2_parity_info"),
+              ("XLP", 5, "XLPORT_INTR_ENABLE", "_soc_hu2_xlp_parity_info")]   # XLP: once per XLPORT block, from block 5
+PAR_CONTROL_TYPES = {"_SOC_PARITY_INFO_TYPE_SINGLE_PARITY", "_SOC_PARITY_INFO_TYPE_SINGLE_ECC", "_SOC_PARITY_INFO_TYPE_DUAL_PARITY"}
+
+
+def sdk_file(rel: str) -> pathlib.Path:
+    """tmp/ is gitignored: a worktree reads the main checkout's copy."""
+    main = pathlib.Path(subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "--git-common-dir"], text=True).strip()).resolve().parent
+    p = next((b / rel for b in (ROOT, main) if (b / rel).exists()), None)
+    if p is None:
+        sys.exit(f"{rel}: missing (OpenBCM 6.5.16 copy, see docs/sdk-init-map.md)")
+    return p
+
+
+SER_INFO = "_soc_wf_tcam_ser_info_template"   # 53344: no field_multi_stage -> no VFP/EFP TCAM
+SER_NRANGES = 7
+SER_L3_DEFIP = "HU2_L3_DEFIP_ENTRIES"          # soc_mem_index_max of L3_DEFIP on HR2 (regdb has the superset)
+
+
+def ser_table(off: dict) -> list:
+    """soc_generic_ser_init input rows: (mem, alias row or 0xff, prot mode, interleave, [(start, end) x4]); checks the SER register layout."""
+    src = re.sub(r"/\*.*?\*/", "", sdk_file("tmp/openbcm/hurricane2.c").read_text(), flags=re.S)
+    drv = sdk_file("tmp/openbcm/soc_drv.h").read_text()
+
+    def enum(name: str) -> dict:
+        body = re.search(r"typedef enum \{([^{}]*)\} " + name + ";", drv, flags=re.S).group(1)
+        d, n = {}, 0
+        for it in re.split(r",", re.sub(r"/\*.*?\*/", "", body)):
+            m = re.fullmatch(r"\s*(\w+)(?:\s*=\s*(\w+))?\s*", it)
+            if m:
+                n = d[m.group(2)] if m.group(2) in d else n
+                d[m.group(1)] = n
+                n += 1
+        return d
+    mode, typ, ilv = enum("_soc_ser_protection_mode_t"), enum("_soc_ser_protection_type_t"), enum("_soc_ser_interleave_type_t")
+    body = re.search(SER_INFO + r"\[\]\s*=\s*\{(.*?)\n\};", src, flags=re.S).group(1)
+    rows = []
+    for m in re.finditer(r"\{\s*(\w+)m,\s*(\w+)m,\s*(\w+),\s*(\w+),\s*(\w+),\s*\{((?:\s*\{[^}]*\},?)+)\s*\}", body):
+        if typ[m.group(3)] != typ["_SOC_SER_TYPE_PARITY"]:
+            sys.exit(f"ser: {m.group(1)}: only parity ranges are generated")
+        bits = [tuple(int(x) for x in b.split(",")) for b in re.findall(r"\{([^}]*)\}", m.group(6))]
+        alias = next((i for i, r in enumerate(rows) if r[0] == m.group(2)), 0xff) if m.group(2) != "INVALID" else 0xff
+        rows.append((m.group(1), alias, mode[m.group(4)], ilv[m.group(5)], bits))
+    if len(rows) != SER_NRANGES:
+        sys.exit(f"ser: {len(rows)} ranges in {SER_INFO}, expected {SER_NRANGES}")
+    for n in range(SER_NRANGES):
+        for reg in ("START", "END", "ADDR_MASK", "RESULT", "CONFIG"):
+            if off[f"SER_RANGE_{n}_{reg}"] != off[f"SER_RANGE_0_{reg}"] + 0x100 * n:
+                sys.exit(f"ser: SER_RANGE_{n}_{reg} is not at SER_RANGE_0_{reg} + 0x100 * {n}")
+        for k in range(4):
+            if off[f"SER_RANGE_{n}_PROT_WORD_{k}"] != off["SER_RANGE_0_PROT_WORD_0"] + 0x100 * (4 * n + k):
+                sys.exit(f"ser: SER_RANGE_{n}_PROT_WORD_{k} breaks the 0x100 stride")
+    return rows
+
+
+def parity_tables(defs: dict) -> list:
+    """[(group, blk, group reg offs, [(control reg offs or 0, enable mask, group-field mask, 'REG.FIELD')])] in SDK table order."""
+    src = re.sub(r"/\*.*?\*/", "", sdk_file("tmp/openbcm/hurricane2.c").read_text(), flags=re.S)
+
+    def mask(reg: str, fld: str) -> int:
+        m = re.match(r"#define \w+ GENMASK\((\d+), (\d+)\)", defs.get(f"HR2_{reg}_{fld}_MASK", ""))
+        if not m:
+            sys.exit(f"parity: {reg}.{fld} not in regdb/hr2-regs.h")
+        return ((1 << (int(m.group(1)) - int(m.group(2)) + 1)) - 1) << int(m.group(2))
+
+    def offs(reg: str) -> int:
+        m = re.match(r"#define \w+ (0x[0-9a-fA-F]+)", defs.get(f"HR2_{reg}_OFFS", ""))
+        return int(m.group(1), 16) if m else 0
+    out = []
+    for grp, blk, greg, arr in PAR_GROUPS:
+        body = re.search(r"_soc_parity_info_t\s+" + arr + r"\[\]\s*=\s*\{(.*?)\n\};", src, flags=re.S).group(1)
+        rows = []
+        for e in re.findall(r"\{([^{}]*)\}", body):
+            f = [x.strip() for x in re.split(r',(?=(?:[^"]*"[^"]*")*[^"]*$)', e)]
+            if f[0] == "INVALIDf":
+                break
+            efld, errf, typ, creg = f[0][:-1], f[1][:-1], f[4], f[5][:-1]
+            ctl = 0
+            if typ in PAR_CONTROL_TYPES:
+                ctl = offs(creg)
+                if not ctl:
+                    continue                 # SDK: control register not valid on the chip -> table skipped
+                fld = efld
+                errfld = errf
+            else:
+                fld = None
+                errfld = efld                # generic / MMU / OAM: the enable field is the group register's field
+            rows.append((ctl, mask(creg, fld) if ctl else 0, mask(greg, errfld), f"{creg}.{fld}" if ctl else errfld))
+        if not offs(greg):
+            sys.exit(f"parity: group register {greg} not in regdb")
+        out.append((grp, blk, offs(greg), rows))
+    return out
 
 
 def build() -> str:
@@ -128,6 +229,17 @@ def build() -> str:
     o += ["", "/* B5 counter blocks: register = HR2_<base>_OFFS + 0x100 * index (+ port; GPORT: + lane) */",
           "#define BCM_HR2_CTR_IPIPE_N\t%d" % len(CTR_IPIPE), "#define BCM_HR2_CTR_XE_FIRST\t%d" % CTR_XE_FIRST,
           "#define BCM_HR2_CTR_XE_N\t%d" % CTR_XE_N, "#define BCM_HR2_CTR_EPIPE_N\t%d" % len(CTR_EPIPE), "#define BCM_HR2_CTR_GPORT_N\t64"]
+    o += ["", "/* A6 parity enable (hurricane2.c _soc_hurricane2_parity_enable tables); rows { control reg or 0, control enable mask, group mask } */"]
+    for grp, blk, greg, rows in parity_tables(defs):
+        o += [f"#define BCM_HR2_PAR_{grp}_BLK\t{blk}", f"#define BCM_HR2_PAR_{grp}_REG\t0x{greg:08x}", f"#define BCM_HR2_PAR_{grp} {{ \\"]
+        o += [f"\t{{ 0x{c:08x}, 0x{e:x}, 0x{g:x} }}, /* {n} */ \\" for c, e, g, n in rows]
+        o += ["}"]
+    o += ["", "/* A6 SER ranges (hurricane2.c %s, soc_generic_ser_init): { mem base, entries, alias row (0xff none), PROT_MODE, INTERLEAVE, { start, end } x4 } */" % SER_INFO,
+          "#define BCM_HR2_SER_N\t%d" % SER_NRANGES, "#define BCM_HR2_SER_INFO { \\"]
+    for mem, alias, md, il, bits in ser_table(off):
+        n = SER_L3_DEFIP if mem == "L3_DEFIP" else f"HR2_MEM_{mem}_INDEX_MAX + 1"
+        o.append(f"\t{{ HR2_MEM_{mem}_BASE, {n}, {alias}, {md}, {il}, {{ " + ", ".join(f"{{ {a}, {b} }}" for a, b in bits) + " } }, \\")
+    o += ["}"]
     # per-port phys -> logical; entries not in ports.toml stay -1
     p2l = [-1] * NPHYS
     p2l[0] = 0

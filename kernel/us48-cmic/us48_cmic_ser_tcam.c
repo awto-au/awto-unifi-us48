@@ -41,39 +41,18 @@ static DEFINE_SPINLOCK(ser_lock);	/* counters vs the sysfs reader */
 
 int us48_ser_tcam_cold(struct device *dev, struct bcm_cmic_unit *cu, int unit)
 {
-	u32 d[SER_MEMORY_WORDS];
-	size_t i;
-	int ret;
+	int bad;
 
 	if (!ser_tcam)
 		return 0;
-	for (i = 0; i < ARRAY_SIZE(ser_setup); i++) {
-		const struct ser_op *o = &ser_setup[i];
-		u32 n;
-
-		if (!o->mem) {
-			u32 v = o->b;
-
-			ret = bcm_cmic_schan_op(cu, BCM_SCHAN_WRITE_REG, SER_BLK, o->a, &v, 1, NULL);
-			if (ret)
-				goto err;
-			continue;
-		}
-		for (n = 0; n < o->b; n++) {
-			memset(d, 0, sizeof(d));
-			ret = bcm_cmic_schan_op(cu, BCM_SCHAN_WRITE_MEM, SER_BLK, SER_MEMORY_BASE + o->a + n, d,
-						SER_MEMORY_WORDS, NULL);
-			if (ret)
-				goto err;
-		}
+	bad = bcm_hr2_ser_init(cu, &bcm_hr2_u0_cfg);	/* SDK soc_generic_ser_init, stock order */
+	if (bad) {
+		dev_err(dev, "unit %d SER TCAM setup: %d ops failed (engine state undefined: reload with ser_tcam=0)\n", unit, bad);
+		return -EIO;
 	}
 	ser_u[unit].armed = true;
 	dev_info(dev, "unit %d SER TCAM engine on: %d ranges\n", unit, SER_NRANGES);
 	return 0;
-err:
-	dev_err(dev, "unit %d SER TCAM setup failed at op %zu: %d (engine state undefined: reload with ser_tcam=0)\n", unit,
-		i, ret);
-	return ret;
 }
 
 static u64 field(u64 v, int shift, int bits)
