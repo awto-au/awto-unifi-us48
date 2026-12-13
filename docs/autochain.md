@@ -45,6 +45,21 @@ Decision: Dan, 2026-11-15. Replaces the kernel1-head plan. Stock stays intact in
 - **No serial escape at uboot-1 with `bootdelay=0`.** Every recovery other than JTAG goes through a working awto-uboot or a failed `bootm`.
 - awto-uboot has `sf write` access to `0xc0000` (64 KiB, env only) to re-write or restore the env.
 
+## Flashing uboot-2
+
+Standing OK, no ask (Dan 2026-12-13). uboot-1 (`u-boot` partition), kernel1, bootsel, EEPROM: never.
+
+1. `python3 scripts/build_uboot.py` -> `tmp/uboot/us48-uboot-chain.bin` (stages `common/bcm-cmic` into the U-Boot tree; a build failure here means the shared init does not compile for U-Boot).
+2. `python3 scripts/dev.py flash-uboot2` does the rest; stops before any write if a step fails:
+   - refuses an image without an `awto-uboot YYYY.MM` banner, or bigger than the env read window (0xf0000 B, see "Env read size")
+   - relay power-cycle to the running uboot-2, TFTP the new image, `bootm` it from RAM, catch its prompt, check `version` = the image's banner, TFTP again from the new one and compare crc32 (its own network path)
+   - from that RAM copy: `scripts/u2_flash_uboot.py`: TFTP, `sf erase/write` at 0xe0000, read-back crc32 = RAM crc32
+   - relay power-cycle, catch the new uboot-2 prompt: banner = the image's, `ping` the host (runs its own cold chip init), then `boot`
+3. Then a normal Linux boot check.
+
+- Recovery if the new uboot-2 is broken after the flash: "Failure → result → recovery" above (prompt reachable: re-run step 2 with a good image; else JTAG / SPI clip).
+- The RAM test runs on a chip the old uboot-2 already initialised; the final power-cycle + `ping` tests the new one's cold chip init.
+
 ## Speed levers (measure each stage on the first auto boot)
 
 - `bootdelay` 3 → 0: −3 s vs stock default.
