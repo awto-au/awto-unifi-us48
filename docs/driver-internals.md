@@ -388,14 +388,14 @@ Registers (block:reg): `SETUP` 0x1090:00, `RESET` 0x1090:01, `POWER` 0x1090:02, 
 - Runs once per probe, after the cold init and before `port_enable`: mode (4 x 1-lane) -> stage 0 (lanes 0-3) -> download -> PLL lock (`ANAPLL_STATUS` b11, 200 ms OM limit) -> CRC/version log -> stage 2 per xe lane. All MIIM bus 1 clause 45, `u->mdio` held.
 - **Board lane polarity** (#78): xe51 (unit 0 lane 0) needs TX inverted (`0xc011` TXPOL_FLIP b5, verified 10G to sw1 lan6, 2026-11-20); xe52 unverified, xe49/xe50 none. `tx_polarity`/`rx_polarity` in `hwdb/board/ports.toml` -> `.tx_pol`/`.rx_pol`; `us48_tsc_init` RMWs `0xc011` b5 / `0xc021` b15 (AER = lane) after the lane's stage 3, before link start. Source: OpenBCM `tscmod_tx_rx_polarity`. C
 - **Unit 1 internal MDIO clock** (`CMIC_RATE_ADJUST_INT_MDIO` `0x11004`, DIVIDEND 1, DIVISOR d; `tsc_mdc_div` of `us48_cmic`, written at the start of `us48_tsc_init`, unit 1 only; #108):
-  - Rated max: no datasheet; the chip's reset value is 0x10006 (regdb `hr2_regs.tsv`: d = 6), taken as the rated value. Stock trace + our cold init set d = 40 (`init-phases-u0.md` 1304/1305); stock's choice, no recorded reason. We run d = 6 (not past the reset value).
+  - Rated max: no datasheet; the chip's reset value is 0x10006 (regdb `hr2_regs.tsv`: d = 6), taken as the rated value. Stock trace + our cold init set d = 40 (`init-phases-u0.md` 1304/1305); stock's choice, no recorded reason. We run d = 2 (Dan's pick, #129: below the reset value 6; d = 1 fails).
   - Probe to failure, unit 1, TSC download of 32736 B (RAM image 3682294 + this change, 2026-11-18, quiet board), ucode version/CRC read back OK unless noted:
 
     | d | 40 | 20 | 10 | 6 | 4 | 2 | 1 |
     |---|---|---|---|---|---|---|---|
     | download ms | 1354 | 829 | 439 | 315 | 248 | 187 | fails (core regs read 0) |
 
-  - Time = fixed PCIe/poll cost (about 7 us per word) + about 1.9 us per word per d-step. Floor at d = 2 is the PCIe round trip; d = 1 is where the TSC stops answering. Dan picks any run value below 6 (this commit: 6).
+  - Time = fixed PCIe/poll cost (about 7 us per word) + about 1.9 us per word per d-step. Floor at d = 2 is the PCIe round trip; d = 1 is where the TSC stops answering. Run value: 2 (#129).
   - No burst path: SDK/OM `firmware_set` also writes `WRDATA` one word per MIIM op; the cost is per word, not per poll.
 - Delays = OM value - 10 % (CLAUDE.md rule). Poll limits are the OM values (RAM init 200 ms, CRC 100 ms, PLL 200 ms), not measured: expiry logs reg, value, elapsed. I
 - Conf I (guessed or deviating from OM):

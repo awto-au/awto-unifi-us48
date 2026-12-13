@@ -293,7 +293,7 @@ EXPORT_SYMBOL_GPL(us48_tsc_fw_mode);
 static int xlport_up(struct us48_cmic *u, u32 blk, u32 mode, u32 cfg);
 
 /* Unit 1 internal-bus MDC divisor: chip reset value 0x10006 (regdb CMIC_RATE_ADJUST_INT_MDIO); cold init sets 40. #108 */
-static uint tsc_mdc_div = 6;
+static uint tsc_mdc_div = 2;
 module_param(tsc_mdc_div, uint, 0644);
 
 int us48_tsc_init(struct us48_cmic *u, const struct firmware *fw)
