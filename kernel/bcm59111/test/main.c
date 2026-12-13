@@ -17,9 +17,17 @@ static void setup(bool fw_running)
 	power_poll_ms = 1000;
 }
 
+static const unsigned int *dt_prio;	/* brcm,port-priority for the next probe */
+
 static struct bcm59111 *probe_rc(int i, int *rc)
 {
 	make_client(&cl[i], i);
+	if (dt_prio) {
+		struct prop *pr = &cl[i].dev.props[cl[i].dev.nprops++];
+
+		*pr = (struct prop){ "brcm,port-priority", NULL, 0, true };
+		memcpy(pr->arr, dt_prio, sizeof(pr->arr));
+	}
 	*rc = bcm_probe(&cl[i]);
 	return cl[i].dev.drvdata;
 }
@@ -631,6 +639,155 @@ static void passive_delay(void)
 	CHECK(stub_now_ms - t == 150, "100 ms + 50 ms settle, got %lld", (long long)(stub_now_ms - t));
 }
 
+
+/* ---- class budget (#154) ---- */
+
+/* n ports (front order from port 1) with a PD of the given class nibble, all enabled; DT regulator budget off */
+static void class_setup(int nports, int nib, int mw)
+{
+	setup(true);
+	card_limit_mw = total_limit_mw = 0;
+	class_budget = true;
+	for (int i = 0; i < NCHIPS; i++)
+		probe(i);
+	for (int p = 0; p < nports; p++) {
+		chip_set_pd(p / 4, p % 4, nib, mw);
+		CHECK(!en(cl[p / 4].dev.drvdata, p % 4), "enable %d", p);
+	}
+}
+
+static int class_blocked(void)
+{
+	int n = 0;
+
+	for (int c = 0; c < NCHIPS; c++)
+		for (int id = 0; id < 4; id++)
+			n += ((struct bcm59111 *)cl[c].dev.drvdata)->blk_class[id];
+	return n;
+}
+
+static void class_off_default(void)
+{
+	setup(true);
+	card_limit_mw = total_limit_mw = 0;
+	for (int i = 0; i < NCHIPS; i++)
+		probe(i);
+	for (int p = 0; p < 20; p++) {
+		chip_set_pd(p / 4, p % 4, 4, 1000);
+		en(cl[p / 4].dev.drvdata, p % 4);
+	}
+	run_work(&watch_work.work);
+	CHECK(class_total_mw == 0 && class_blocked() == 0, "class budget active although off");
+	CHECK(op12(0) == 0xff && op12(4) == 0xff, "20 class-4 ports stay on with the budget off");
+}
+
+static void class_48_fit(void)
+{
+	class_setup(48, 2, 3000);	/* class 2 = 7 W, 48 x 7 = 336 W */
+	run_work(&watch_work.work);
+	CHECK(class_total_mw == 48 * 7000, "class total %u", class_total_mw);
+	CHECK(class_blocked() == 0 && op12(11) == 0xff, "all 48 stay on");
+	CHECK(total_mw < 150000, "measured total %u", total_mw);
+}
+
+static void class_48_class1(void)
+{
+	class_setup(48, 1, 2000);
+	run_work(&watch_work.work);
+	CHECK(class_total_mw == 48 * 4000 && class_blocked() == 0, "total %u blocked %d", class_total_mw, class_blocked());
+}
+
+static void class_15th_class4(void)
+{
+	struct bcm59111 *b;
+
+	class_setup(15, 4, 5000);	/* 15 x 30 W = 450 W > 436 W */
+	run_work(&watch_work.work);
+	b = cl[3].dev.drvdata;	/* front 13..16 */
+	CHECK(class_blocked() == 1, "exactly one port refused, got %d", class_blocked());
+	CHECK(((struct bcm59111 *)cl[3].dev.drvdata)->blk_class[2] && !((struct bcm59111 *)cl[3].dev.drvdata)->blk_class[1],
+	      "lowest priority = highest port number (front 15) is shed");
+	CHECK(class_total_mw == 14 * 30000, "class total %u", class_total_mw);
+	CHECK(strstr(status(3, 2), "blocked_class_budget"), "status: %s", sbuf);
+	CHECK(log_has("class budget (total 450000 mW > 436000 mW): port 3 (PoE-04)"), "log: %s", logbuf);
+	CHECK(((op12(3) >> 4) & 3) == 0 && (op12(3) & 0xf) == 0xf, "chip reg 0x12 = 0x%02x", op12(3));
+	stub_now_ms += 1000;
+	run_work(&watch_work.work);
+	CHECK(class_blocked() == 1 && class_total_mw == 14 * 30000, "stable on the next scan");
+	(void)b;
+}
+
+static void class_mixed_values(void)
+{
+	setup(true);
+	card_limit_mw = total_limit_mw = 0;
+	class_budget = true;
+	probe(0);
+	chip_set_pd(0, 0, 1, 1000);
+	chip_set_pd(0, 1, 2, 1000);
+	chip_set_pd(0, 2, 3, 1000);
+	chip_set_pd(0, 3, 6, 1000);	/* class 0 */
+	for (int i = 0; i < 4; i++)
+		en(cl[0].dev.drvdata, i);
+	run_work(&watch_work.work);
+	CHECK(class_total_mw == 4000 + 7000 + 15400 + 15400, "class total %u", class_total_mw);
+	chip_set_pd(0, 3, 5, 1000);	/* class nibble 5: not defined, reserve class 4 */
+	stub_now_ms += 1000;
+	run_work(&watch_work.work);
+	CHECK(class_total_mw == 4000 + 7000 + 15400 + 30000, "unknown class reserves 30 W: %u", class_total_mw);
+}
+
+static void class_dt_priority(void)
+{
+	static const unsigned int prio[4] = { 9, 1, 2, 3 };
+	struct bcm59111 *b;
+
+	setup(true);
+	card_limit_mw = total_limit_mw = 0;
+	class_budget = true;
+	class_limit_mw = 40000;	/* one class-4 port fits */
+	dt_prio = prio;
+	b = probe(0);
+	for (int i = 0; i < 3; i++) {
+		chip_set_pd(0, i, 4, 1000);
+		en(b, i);
+	}
+	run_work(&watch_work.work);
+	CHECK(b->blk_class[0] && b->blk_class[2] && !b->blk_class[1], "DT order: p0 (9) then p2 (3) shed, p1 (1) kept: %d %d %d", b->blk_class[0], b->blk_class[1], b->blk_class[2]);
+}
+
+static void class_card_cap(void)
+{
+	setup(true);
+	card_limit_mw = total_limit_mw = 0;
+	class_budget = true;
+	class_limit_mw = 0;
+	class_card_mw = 60000;
+	for (int i = 0; i < NCHIPS; i++)
+		probe(i);
+	for (int p = 0; p < 3; p++) {
+		chip_set_pd(0, p, 4, 1000);
+		en(cl[0].dev.drvdata, p);
+	}
+	chip_set_pd(6, 0, 4, 1000);
+	en(cl[6].dev.drvdata, 0);
+	run_work(&watch_work.work);
+	CHECK(class_blocked() == 1 && ((struct bcm59111 *)cl[0].dev.drvdata)->blk_class[2], "card 0 over 60 W sheds its lowest priority port");
+	CHECK(!((struct bcm59111 *)cl[6].dev.drvdata)->blk_class[0], "card 1 untouched");
+	CHECK(log_has("card 90000 mW > 60000 mW"), "log: %s", logbuf);
+}
+
+static void class_enable_clears_block(void)
+{
+	class_setup(15, 4, 5000);
+	run_work(&watch_work.work);
+	CHECK(class_blocked() == 1, "blocked");
+	CHECK(!sysfs_enable(3, 2, "1") && class_blocked() == 0, "enable by hand clears the class block");
+	stub_now_ms += 1000;
+	run_work(&watch_work.work);
+	CHECK(class_blocked() == 1, "shed again while the budget is still exceeded");
+}
+
 /* ---- negative control ---- */
 
 static void neg_cor_read(void)
@@ -654,6 +811,9 @@ static const struct { const char *name; void (*fn)(void); } SC[] = {
 	{ "over_budget_watcher", over_budget_watcher }, { "watcher_off", watcher_off }, { "overload_and_counters", overload_and_counters },
 	{ "no_clear_on_read_in_normal_paths", no_clear_on_read_in_normal_paths }, { "poll_logs_power_good", poll_logs_power_good },
 	{ "hwd_stock", hwd_stock }, { "hwd_awto", hwd_awto }, { "passive_guards", passive_guards }, { "passive_delay", passive_delay },
+	{ "class_off_default", class_off_default }, { "class_48_fit", class_48_fit }, { "class_48_class1", class_48_class1 },
+	{ "class_15th_class4", class_15th_class4 }, { "class_mixed_values", class_mixed_values }, { "class_dt_priority", class_dt_priority },
+	{ "class_card_cap", class_card_cap }, { "class_enable_clears_block", class_enable_clears_block },
 	{ "neg_cor_read", neg_cor_read },
 };
 

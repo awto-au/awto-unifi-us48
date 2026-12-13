@@ -123,6 +123,22 @@ static unsigned int power_limit_mw = 436000;
 module_param(power_limit_mw, uint, 0644);
 MODULE_PARM_DESC(power_limit_mw, "measured total power cap over all chips: above it the most recently powered port is shut and blocked; 436000 = 500 W PSU - 64 W (poe.md 7); 0 = off");
 
+static bool class_budget;
+module_param(class_budget, bool, 0444);
+MODULE_PARM_DESC(class_budget, "class-based admission in the power scan: powered ports are summed by detected 802.3at class (4/7/15.4/30 W); over class_limit_mw / class_card_mw the lowest priority port is shut and blocked; default 0 = off (docs/poe-pse.md)");
+
+static unsigned int class_limit_mw = 436000;
+module_param(class_limit_mw, uint, 0444);
+MODULE_PARM_DESC(class_limit_mw, "class_budget: cap on the summed class power over all chips (default = power_limit_mw default); 0 = no total cap");
+
+static unsigned int class_card_mw;
+module_param(class_card_mw, uint, 0444);
+MODULE_PARM_DESC(class_card_mw, "class_budget: cap per PoE card (chips PoE-01..06 / PoE-07..12); default 0 = off, the card split is not measured (#154)");
+
+static unsigned int class_total_mw;
+module_param(class_total_mw, uint, 0444);
+MODULE_PARM_DESC(class_total_mw, "read-only: summed class power of the powered ports at the last scan (class_budget)");
+
 static unsigned int power_poll_ms = 1000;
 module_param(power_poll_ms, uint, 0444);
 MODULE_PARM_DESC(power_poll_ms, "scan period of the measured-power watcher; 0 = off. One scan of 12 chips is ~240 I2C byte reads");
@@ -158,6 +174,9 @@ struct bcm59111 {
 	u32 pw_mw[NPORT];		/* last measured power, watcher */
 	u64 pw_since_ms[NPORT];		/* first scan that saw the port powered; 0 = not powered */
 	bool blocked[NPORT];		/* shut by the watcher (over budget); cleared by an explicit enable */
+	bool blk_class[NPORT];		/* blocked by the class budget, not the measured one */
+	u32 cls_mw[NPORT];		/* class_budget: reserved class power of a powered port, 0 = not powered */
+	u32 prio[NPORT];		/* class_budget: DT brcm,port-priority, lower = shed last; 0 = front port number */
 	struct delayed_work poll;
 };
 
@@ -497,7 +516,7 @@ static ssize_t enable_store(struct device *dev, struct device_attribute *a, cons
 		return ret;
 	mutex_lock(&b->pcdev.lock);
 	if (on)
-		b->blocked[id] = false;
+		b->blocked[id] = b->blk_class[id] = false;
 	ret = on ? bcm_pi_enable(&b->pcdev, id) : bcm_pi_disable(&b->pcdev, id);
 	mutex_unlock(&b->pcdev.lock);
 	return ret ? ret : len;
@@ -520,7 +539,7 @@ static ssize_t status_show(struct device *dev, struct device_attribute *a, char 
 	if (mw < 0)
 		return mw;
 	return sysfs_emit(buf, "%s class %d voltage_uV %d power_mW %d reserved_mW %u\n",
-			  b->blocked[id] ? "blocked_over_budget" : st[min_t(u32, ps.c33_pw_status, ARRAY_SIZE(st) - 1)], cls, uv, mw,
+			  b->blocked[id] ? (b->blk_class[id] ? "blocked_class_budget" : "blocked_over_budget") : st[min_t(u32, ps.c33_pw_status, ARRAY_SIZE(st) - 1)], cls, uv, mw,
 			  b->reserved[id] ? b->reserve_mw : 0);
 }
 
@@ -885,6 +904,80 @@ static int bcm_led_add(struct bcm59111 *b)
 	return devm_add_action_or_reset(&b->client->dev, bcm_led_remove, b);
 }
 
+/* 802.3at PSE output per class; status nibble bits 6:4: 1..4 = class 1..4, 6 = class 0. Unknown = class 4 (never under-reserve). */
+static unsigned int class_pse_mw(unsigned int cls)
+{
+	switch (cls) {
+	case 1:
+		return 4000;
+	case 2:
+		return 7000;
+	case 3:
+	case 6:
+		return 15400;
+	default:
+		return 30000;
+	}
+}
+
+/* Shed order: higher value goes first. Default = front port number (port order), DT brcm,port-priority overrides. */
+static unsigned int bcm_prio(const struct bcm59111 *b, int id)
+{
+	int chip = bcm_chip_no((struct bcm59111 *)b);
+
+	return b->prio[id] ?: (chip < 0 ? 1000 : 4 * chip + id + 1);
+}
+
+/* class_budget, caller holds chips_lock: shut + block the lowest priority (newest on a tie) port until the class sums fit */
+static void bcm_class_shed(void)
+{
+	for (;;) {
+		unsigned int card[2] = {}, total = 0;
+		struct bcm59111 *vb = NULL;
+		int i, id, vid = 0, vcard = -1;
+
+		for (i = 0; i < ARRAY_SIZE(chips); i++)
+			for (id = 0; chips[i] && id < NPORT; id++) {
+				total += chips[i]->cls_mw[id];
+				card[i / 6] += chips[i]->cls_mw[id];
+			}
+		class_total_mw = total;
+		if (class_limit_mw && total > class_limit_mw)
+			vcard = -2;
+		else if (class_card_mw && card[0] > class_card_mw)
+			vcard = 0;
+		else if (class_card_mw && card[1] > class_card_mw)
+			vcard = 1;
+		if (vcard == -1)
+			return;
+		for (i = 0; i < ARRAY_SIZE(chips); i++)
+			for (id = 0; chips[i] && id < NPORT; id++) {
+				struct bcm59111 *c = chips[i];
+
+				if (!c->cls_mw[id] || (vcard >= 0 && i / 6 != vcard))
+					continue;
+				if (!vb || bcm_prio(c, id) > bcm_prio(vb, vid) ||
+				    (bcm_prio(c, id) == bcm_prio(vb, vid) && c->pw_since_ms[id] >= vb->pw_since_ms[vid])) {
+					vb = c;
+					vid = id;
+				}
+			}
+		if (!vb)
+			return;
+		mutex_lock(&vb->pcdev.lock);
+		bcm_pi_disable(&vb->pcdev, vid);
+		mutex_unlock(&vb->pcdev.lock);
+		vb->blocked[vid] = true;
+		vb->blk_class[vid] = true;
+		dev_warn(&vb->client->dev, "class budget (%s %u mW > %u mW): port %d (%s) shut and blocked, reserved %u mW; enable it by hand to retry\n",
+			 vcard == -2 ? "total" : "card", vcard == -2 ? total : card[vcard], vcard == -2 ? class_limit_mw : class_card_mw,
+			 vid + 1, vb->label ?: "?", vb->cls_mw[vid]);
+		vb->cls_mw[vid] = 0;
+		vb->pw_mw[vid] = 0;
+		vb->pw_since_ms[vid] = 0;
+	}
+}
+
 static void bcm_watch(struct work_struct *w)
 {
 	static unsigned int scan_n;
@@ -894,8 +987,8 @@ static void bcm_watch(struct work_struct *w)
 	mutex_lock(&chips_lock);
 	for (i = 0; i < ARRAY_SIZE(chips); i++) {
 		struct bcm59111 *b = chips[i];
-		u8 sc[SCAN_LEN];
-		int pwr, rc;
+		u8 sc[SCAN_LEN], cb[NPORT];
+		int pwr, rc, cl_ok = 0;
 
 		if (!b)
 			continue;
@@ -916,6 +1009,14 @@ static void bcm_watch(struct work_struct *w)
 				mw = mw_of(sc[REG_VM(id) - SCAN_BASE] | sc[REG_VM(id) + 1 - SCAN_BASE] << 8,
 					   sc[REG_CM(id) - SCAN_BASE] | sc[REG_CM(id) + 1 - SCAN_BASE] << 8);
 
+			if (class_budget && !rc && (pwr & BIT(id + 4))) {
+				if (!cl_ok) {
+					cl_ok = !rd_blk(b, REG_STAT_P(0), cb, NPORT) ? 1 : -1;	/* 0x0c..0x0f: detect/class, no clear-on-read */
+				}
+				b->cls_mw[id] = class_pse_mw(cl_ok > 0 && (cb[id] & 0xf) == 4 ? (cb[id] >> 4) & 7 : 7);
+			} else {
+				b->cls_mw[id] = 0;
+			}
 			if (mw < 0) {
 				b->pw_mw[id] = 0;
 				b->pw_since_ms[id] = pwr < 0 ? b->pw_since_ms[id] : 0;	/* read failure: keep the age */
@@ -930,6 +1031,8 @@ static void bcm_watch(struct work_struct *w)
 	}
 	scan_n++;
 	total_mw = total;
+	if (class_budget)
+		bcm_class_shed();
 	while (power_limit_mw && total > power_limit_mw) {
 		struct bcm59111 *nb = NULL;
 		int nid = 0;
@@ -981,7 +1084,7 @@ static int bcm_watch_add(struct bcm59111 *b)
 	bool first = true;
 	int i, slot = -1;
 
-	if (!power_poll_ms || !power_limit_mw)
+	if (!power_poll_ms || (!power_limit_mw && !class_budget))
 		return 0;
 	mutex_lock(&chips_lock);
 	for (i = 0; i < ARRAY_SIZE(chips); i++) {
@@ -1470,6 +1573,7 @@ static int bcm_probe(struct i2c_client *client)
 		}
 	}
 	device_property_read_u32(dev, "brcm,port-reserve-milliwatt", &b->reserve_mw);
+	device_property_read_u32_array(dev, "brcm,port-priority", b->prio, NPORT);	/* optional, class_budget shed order */
 	if (reserve_mw)
 		b->reserve_mw = reserve_mw;
 	dev_set_drvdata(dev, b);

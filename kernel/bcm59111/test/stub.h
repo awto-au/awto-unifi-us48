@@ -101,7 +101,7 @@ static inline unsigned int work_busy(struct work_struct *w) { return 0; }
 
 /* devices, properties, devm actions */
 struct device_driver { const char *name; const void *of_match_table; };
-struct prop { const char *key; const char *str; unsigned int u32v; bool present; };
+struct prop { const char *key; const char *str; unsigned int u32v; bool present; unsigned int arr[4]; };
 struct device {
 	void *drvdata;
 	struct prop props[8];
@@ -125,6 +125,7 @@ void *devm_kzalloc(struct device *d, size_t n, int gfp);
 int devm_add_action_or_reset(struct device *d, void (*fn)(void *), void *data);
 int device_property_read_string(struct device *d, const char *k, const char **out);
 int device_property_read_u32(struct device *d, const char *k, unsigned int *out);
+int device_property_read_u32_array(struct device *d, const char *k, unsigned int *out, size_t n);
 bool device_property_present(struct device *d, const char *k);
 static inline void device_lock(struct device *d) { }
 static inline void device_unlock(struct device *d) { }

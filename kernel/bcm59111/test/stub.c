@@ -97,6 +97,16 @@ int device_property_read_u32(struct device *d, const char *k, unsigned int *out)
 	return -EINVAL;
 }
 
+int device_property_read_u32_array(struct device *d, const char *k, unsigned int *out, size_t n)
+{
+	for (int i = 0; i < d->nprops; i++)
+		if (!strcmp(d->props[i].key, k) && !d->props[i].str) {
+			memcpy(out, d->props[i].arr, n * sizeof(*out));
+			return 0;
+		}
+	return -EINVAL;
+}
+
 bool device_property_present(struct device *d, const char *k)
 {
 	for (int i = 0; i < d->nprops; i++)

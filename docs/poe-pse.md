@@ -120,3 +120,14 @@ Issue #26 (bench #28). Register facts and stock sequence: [poe.md](poe.md). Buil
 - hwmon per chip: `temp1_input`, `temp1_max` = stock alert limit of that chip (PoE-01..12 = 75,75,75,80,85,85,80,75,75,75,70,65 C, docs/board.md), `temp1_max_alarm`. The power scan logs a warning when the die reaches / leaves the limit.
 - `temp_shed_c` (default 0 = off): when a chip reaches this many degrees C all its ports are shut and blocked (enable by hand after it cooled). TCUT shutdown stays chip-side.
 - Bench 2026-11-23: chips 45-59 C idle (two cameras), limits as above, no alarm; `temp_shed_c=56` shut and blocked the ports of the chips at 57 C within a scan.
+
+## Class-based budget (#154, `class_budget=1`, default OFF)
+
+- Off: nothing changes (flat 30 W reservation per enabled port, measured watcher). On: the power scan (`bcm_watch`) reads 0x0c..0x0f of a chip that has a powered port (4 extra bytes, no clear-on-read register) and sums the 802.3at PSE output per detected class.
+- Class power: class 1 = 4 W, 2 = 7 W, 3 and 0 = 15.4 W, 4 = 30 W. Status nibble not 4 (detect not good) or class bits undefined = 30 W (never under-reserve).
+- Limits: `class_limit_mw` (default 436000, 0 = off), `class_card_mw` (default 0 = off; chips PoE-01..06 = card 0, PoE-07..12 = card 1; split unmeasured). `class_total_mw` = last sum.
+- Over a limit: the port with the highest shed value is shut and blocked (`blocked_class_budget` in `portN_status`), repeat until under. Shed value = front port number (port order: highest port number goes first); DT `brcm,port-priority = <p0 p1 p2 p3>` per chip overrides (higher value = shed first, ties: newest powered).
+- Block is cleared by `portN_enable` = 1 (as for the measured watcher), no automatic retry.
+- Limits of this mode: the chip is in auto mode and powers a port by itself on classification; the driver can only shut a port after the scan sees power-good + class (<= `power_poll_ms` + scan time, 1 s default). It never raises power or enables a port. Pre-power refusal needs semi-auto (reg 0x12 field 2 + push reg 0x19, both unused by stock, firmware `st_power_request` handles semi, unverified): future step, not implemented.
+- DT budget (regulators, 1440 W) and `budget_mw` are independent of this and keep reserving 30 W per enabled port; with a real 436 W DT budget the 15th enable would be refused at enable time, so leave the DT budget at 1440 W while using the class budget.
+- Host tests: `scripts/poe_harness.py` scenarios `class_*` (48 class 1/2 fit, 15th class-4 port shed, class 0 / unknown, DT priority, card cap, block clear).
