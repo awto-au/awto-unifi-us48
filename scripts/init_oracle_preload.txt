@@ -3,3 +3,9 @@
 16 02039000 0006c0c9   # TOP_CORE_PLL_CTRL4: stock writes MSTR_CH0_MDIV only; the CH0_MDIV bits are overwritten
 16 02032400 0fffffff   # TOP_CLOCKING_ENFORCE_PSG: stock clears bit 27 (XLPORT); regdb reset 0 is not the chip's
 10 02000100 01e7f863   # AUX_ARB_CONTROL_2: stock write 0x5e7f863 sets FP_REFRESH_ENABLE only; bits 21-24 unnamed in regdb
+rst 16 0204b400 00000040   # TOP_BS_PLL0_CTRL_1: stock writes KA/KI/KP/PDIV with LOAD_EN_CH bit 6 already set; regdb reset has none
+rst 16 02078400 00000040   # TOP_BS_PLL1_CTRL_1: as PLL0
+rst 16 0204b000 197d1996   # TOP_BS_PLL0_CTRL_0: stock writes CH0_MDIV only; regdb reset names the low byte only
+rst 16 02078000 197d1096   # TOP_BS_PLL1_CTRL_0: as PLL0
+rst 16 02050000 00182000   # TOP_PVTMON_CTRL_0: stock writes FUNC_MODE_SEL/MEASUREMENT_CALLIBRATION/BG_ADJ only
+rst 16 02031400 50000080   # TOP_MISC_CONTROL_1: stock write 0x5001e080 sets the four SW_OVWR bits only

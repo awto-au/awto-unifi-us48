@@ -1188,6 +1188,236 @@ int bcm_hr2_port_mac(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
 #define SDK_RATE_UMC_INDEX	2
 #define SDK_RATE_DLF_INDEX	3
 
+/* ---- A1: TOP PLLs + soft reset ---- */
+
+#define TOP_STEP_MS	9	/* to_usec 10 ms (drv.c:14468) -10 %; the oracle does not model waits */
+
+/* 25 MHz internal reference rows of ts_pll[] / bs_pll[] (drv.c:14439-14459) */
+#define TS_VCO_DIV2	1
+#define TS_KA		2
+#define TS_KI		4
+#define TS_KP		9
+#define TS_NDIV_INT	160
+#define TS_PDIV		1
+#define TS_MDIV		8
+#define BS_KA		2
+#define BS_KI		4
+#define BS_KP		9
+#define BS_PDIV		1
+#define BS_NDIV_INT	140
+#define BS_MDIV		175
+
+#define RMW_M(s, blk, addr, mask, v)	rmw(s, blk, addr, mask, FIELD_PREP(mask, v))
+#define SRR	HR2_TOP_SOFT_RESET_REG_OFFS
+#define SRR2	HR2_TOP_SOFT_RESET_REG_2_OFFS
+
+/* TS PLL (:14500-14551); stock has no CMIC_TO_TS_PLL_LOAD write and no LOAD_EN_CH0 strobe. */
+static void top_ts_pll(struct sdk *s)
+{
+	RMW_M(s, BLK_TOP, HR2_TOP_TS_PLL_CTRL_0_OFFS, HR2_TOP_TS_PLL_CTRL_0_VCO_DIV2_MASK, TS_VCO_DIV2);
+	rmw(s, BLK_TOP, HR2_TOP_TS_PLL_CTRL_4_OFFS, HR2_TOP_TS_PLL_CTRL_4_KA_MASK | HR2_TOP_TS_PLL_CTRL_4_KI_MASK | HR2_TOP_TS_PLL_CTRL_4_KP_MASK,
+	    FIELD_PREP(HR2_TOP_TS_PLL_CTRL_4_KA_MASK, TS_KA) | FIELD_PREP(HR2_TOP_TS_PLL_CTRL_4_KI_MASK, TS_KI) |
+	    FIELD_PREP(HR2_TOP_TS_PLL_CTRL_4_KP_MASK, TS_KP));
+	rmw(s, BLK_TOP, HR2_TOP_TS_PLL_CTRL_3_OFFS, HR2_TOP_TS_PLL_CTRL_3_NDIV_INT_MASK | HR2_TOP_TS_PLL_CTRL_3_NDIV_FRAC_MASK,
+	    FIELD_PREP(HR2_TOP_TS_PLL_CTRL_3_NDIV_INT_MASK, TS_NDIV_INT));
+	rmw(s, BLK_TOP, HR2_TOP_TS_PLL_CTRL_2_OFFS, HR2_TOP_TS_PLL_CTRL_2_PDIV_MASK | HR2_TOP_TS_PLL_CTRL_2_CH0_MDIV_MASK,
+	    FIELD_PREP(HR2_TOP_TS_PLL_CTRL_2_PDIV_MASK, TS_PDIV) | FIELD_PREP(HR2_TOP_TS_PLL_CTRL_2_CH0_MDIV_MASK, TS_MDIV));
+}
+
+/* BS PLL 0/1 have one field layout (regdb), BS_PLL0 masks serve both. */
+static void bs_pll_pair(struct sdk *s, u32 reg0, u32 reg1, u32 clr, u32 set)
+{
+	rmw(s, BLK_TOP, reg0, clr, set);
+	rmw(s, BLK_TOP, reg1, clr, set);
+}
+
+/* BS PLLs (:14688-14798). */
+static void top_bs_pll(struct sdk *s)
+{
+	u32 ctrl1_m = HR2_TOP_BS_PLL0_CTRL_1_KA_MASK | HR2_TOP_BS_PLL0_CTRL_1_KI_MASK | HR2_TOP_BS_PLL0_CTRL_1_KP_MASK | HR2_TOP_BS_PLL0_CTRL_1_PDIV_MASK;
+	u32 ctrl1_v = FIELD_PREP(HR2_TOP_BS_PLL0_CTRL_1_KA_MASK, BS_KA) | FIELD_PREP(HR2_TOP_BS_PLL0_CTRL_1_KI_MASK, BS_KI) |
+		      FIELD_PREP(HR2_TOP_BS_PLL0_CTRL_1_KP_MASK, BS_KP) | FIELD_PREP(HR2_TOP_BS_PLL0_CTRL_1_PDIV_MASK, BS_PDIV);
+
+	bs_pll_pair(s, HR2_TOP_BS_PLL0_CTRL_3_OFFS, HR2_TOP_BS_PLL1_CTRL_3_OFFS, HR2_TOP_BS_PLL0_CTRL_3_VCODIV2_MASK, 0);
+	bs_pll_pair(s, HR2_TOP_BS_PLL0_CTRL_1_OFFS, HR2_TOP_BS_PLL1_CTRL_1_OFFS, ctrl1_m, ctrl1_v);
+	RMW_M(s, BLK_TOP, HR2_TOP_BROAD_SYNC0_LCPLL_FBDIV_CTRL_1_OFFS, HR2_TOP_BROAD_SYNC0_LCPLL_FBDIV_CTRL_1_BROAD_SYNC0_LCPLL_FBDIV_1_MASK, BS_NDIV_INT << 8);
+	RMW_M(s, BLK_TOP, HR2_TOP_BROAD_SYNC0_LCPLL_FBDIV_CTRL_0_OFFS, HR2_TOP_BROAD_SYNC0_LCPLL_FBDIV_CTRL_0_BROAD_SYNC0_LCPLL_FBDIV_0_MASK, 0);
+	RMW_M(s, BLK_TOP, HR2_TOP_BROAD_SYNC1_LCPLL_FBDIV_CTRL_1_OFFS, HR2_TOP_BROAD_SYNC1_LCPLL_FBDIV_CTRL_1_BROAD_SYNC1_LCPLL_FBDIV_1_MASK, BS_NDIV_INT << 8);
+	RMW_M(s, BLK_TOP, HR2_TOP_BROAD_SYNC1_LCPLL_FBDIV_CTRL_0_OFFS, HR2_TOP_BROAD_SYNC1_LCPLL_FBDIV_CTRL_0_BROAD_SYNC1_LCPLL_FBDIV_0_MASK, 0);
+	bs_pll_pair(s, HR2_TOP_BS_PLL0_CTRL_0_OFFS, HR2_TOP_BS_PLL1_CTRL_0_OFFS, HR2_TOP_BS_PLL0_CTRL_0_CH0_MDIV_MASK,
+		    FIELD_PREP(HR2_TOP_BS_PLL0_CTRL_0_CH0_MDIV_MASK, BS_MDIV));
+	RMW_M(s, BLK_TOP, HR2_TOP_BS_PLL0_CTRL_1_OFFS, HR2_TOP_BS_PLL0_CTRL_1_LOAD_EN_CH_MASK, 0);	/* strobe load enable per PLL */
+	RMW_M(s, BLK_TOP, HR2_TOP_BS_PLL0_CTRL_1_OFFS, HR2_TOP_BS_PLL0_CTRL_1_LOAD_EN_CH_MASK, 1);
+	RMW_M(s, BLK_TOP, HR2_TOP_BS_PLL1_CTRL_1_OFFS, HR2_TOP_BS_PLL0_CTRL_1_LOAD_EN_CH_MASK, 0);
+	RMW_M(s, BLK_TOP, HR2_TOP_BS_PLL1_CTRL_1_OFFS, HR2_TOP_BS_PLL0_CTRL_1_LOAD_EN_CH_MASK, 1);
+}
+
+/* A1: soc_reset_bcm56150_a0 (drv.c:14431-14982) for BCM53344; first sleep (:14468) and LC refclk/CML_BYP writes are not in stock. */
+int bcm_hr2_top_reset(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+	u32 bs_rst = HR2_TOP_SOFT_RESET_REG_2_TOP_BS_PLL0_RST_L_MASK | HR2_TOP_SOFT_RESET_REG_2_TOP_BS_PLL1_RST_L_MASK;
+	u32 bs_post = HR2_TOP_SOFT_RESET_REG_2_TOP_BS_PLL0_POST_RST_L_MASK | HR2_TOP_SOFT_RESET_REG_2_TOP_BS_PLL1_POST_RST_L_MASK;
+
+	RMW_M(&s, BLK_TOP, HR2_TOP_PLL_BYP_AND_REFCLK_CONTROL_OFFS, HR2_TOP_PLL_BYP_AND_REFCLK_CONTROL_TS_PLL_REFCLK_SEL_MASK, 0);	/* internal ref */
+	top_ts_pll(&s);
+	rmw(&s, BLK_TOP, SRR2, bs_rst | bs_post, 0);
+	rmw(&s, BLK_TOP, HR2_TOP_PLL_BYP_AND_REFCLK_CONTROL_OFFS, HR2_TOP_PLL_BYP_AND_REFCLK_CONTROL_BS_PLL0_REFCLK_SEL_MASK |
+	    HR2_TOP_PLL_BYP_AND_REFCLK_CONTROL_BS_PLL1_REFCLK_SEL_MASK, 0);
+	top_bs_pll(&s);
+	rmw(&s, BLK_TOP, SRR2, 0, bs_rst);
+	rmw(&s, BLK_TOP, SRR2, 0, bs_post);
+	/* port blocks out of reset */
+	rmw(&s, BLK_TOP, SRR, 0, HR2_TOP_SOFT_RESET_REG_TOP_XLP0_RST_L_MASK | HR2_TOP_SOFT_RESET_REG_TOP_XLP1_RST_L_MASK |
+	    HR2_TOP_SOFT_RESET_REG_TOP_QSGMII2X2_RST_L_MASK | HR2_TOP_SOFT_RESET_REG_TOP_QSGMII2X1_RST_L_MASK |
+	    HR2_TOP_SOFT_RESET_REG_TOP_QSGMII2X0_RST_L_MASK | HR2_TOP_SOFT_RESET_REG_TOP_QSGMII2X2_FIFO_RST_L_MASK |
+	    HR2_TOP_SOFT_RESET_REG_TOP_QSGMII2X1_FIFO_RST_L_MASK | HR2_TOP_SOFT_RESET_REG_TOP_QSGMII2X0_FIFO_RST_L_MASK |
+	    HR2_TOP_SOFT_RESET_REG_TOP_GP2_RST_L_MASK | HR2_TOP_SOFT_RESET_REG_TOP_GP1_RST_L_MASK | HR2_TOP_SOFT_RESET_REG_TOP_GP0_RST_L_MASK |
+	    HR2_TOP_SOFT_RESET_REG_TOP_QGPHY_RST_L_MASK);
+	mdelay(TOP_STEP_MS);
+	rmw(&s, BLK_TOP, SRR, 0, HR2_TOP_SOFT_RESET_REG_TOP_TS_RST_L_MASK | HR2_TOP_SOFT_RESET_REG_TOP_SPARE_RST_L_MASK);
+	rmw(&s, BLK_TOP, SRR2, 0, HR2_TOP_SOFT_RESET_REG_2_TOP_TS_PLL_RST_L_MASK);
+	rmw(&s, BLK_TOP, SRR2, 0, HR2_TOP_SOFT_RESET_REG_2_TOP_TS_PLL_POST_RST_L_MASK);
+	mdelay(TOP_STEP_MS);
+	rmw(&s, BLK_TOP, SRR, 0, HR2_TOP_SOFT_RESET_REG_TOP_EP_RST_L_MASK | HR2_TOP_SOFT_RESET_REG_TOP_IP_RST_L_MASK | HR2_TOP_SOFT_RESET_REG_TOP_MMU_RST_L_MASK);
+	mdelay(TOP_STEP_MS);
+	/* PVTMON reset (:14914-14933) */
+	rmw(&s, BLK_TOP, HR2_TOP_PVTMON_CTRL_0_OFFS, HR2_TOP_PVTMON_CTRL_0_FUNC_MODE_SEL_MASK | HR2_TOP_PVTMON_CTRL_0_MEASUREMENT_CALLIBRATION_MASK |
+	    HR2_TOP_PVTMON_CTRL_0_BG_ADJ_MASK, FIELD_PREP(HR2_TOP_PVTMON_CTRL_0_MEASUREMENT_CALLIBRATION_MASK, 5) |
+	    FIELD_PREP(HR2_TOP_PVTMON_CTRL_0_BG_ADJ_MASK, 3));
+	rmw(&s, BLK_TOP, SRR2, HR2_TOP_SOFT_RESET_REG_2_TOP_TEMP_MON_PEAK_RST_L_MASK, 0);
+	rmw(&s, BLK_TOP, SRR2, 0, HR2_TOP_SOFT_RESET_REG_2_TOP_TEMP_MON_PEAK_RST_L_MASK);
+	rmw(&s, BLK_TOP, HR2_TOP_PVTMON_CTRL_1_OFFS, HR2_TOP_PVTMON_CTRL_1_PVTMON_SELECT_MASK | HR2_TOP_PVTMON_CTRL_1_PVTMON_RESET_N_MASK, 0);
+	rmw(&s, BLK_TOP, HR2_TOP_PVTMON_CTRL_1_OFFS, 0, HR2_TOP_PVTMON_CTRL_1_PVTMON_RESET_N_MASK);
+	/* LCPLL CML optimisation, dev_id 53344 (:14936-14960); XG/BS PLL CTRL_3 share one field layout */
+	rmw(&s, BLK_TOP, HR2_TOP_XG_PLL0_CTRL_3_OFFS, HR2_TOP_XG_PLL0_CTRL_3_CML_2ED_OUT_EN_MASK, 0);
+	rmw(&s, BLK_TOP, HR2_TOP_XG_PLL1_CTRL_3_OFFS, HR2_TOP_XG_PLL0_CTRL_3_CML_2ED_OUT_EN_MASK, 0);
+	bs_pll_pair(&s, HR2_TOP_BS_PLL0_CTRL_3_OFFS, HR2_TOP_BS_PLL1_CTRL_3_OFFS, HR2_TOP_BS_PLL0_CTRL_3_CML_2ED_OUT_EN_MASK, 0);
+	rmw(&s, BLK_TOP, HR2_TOP_MISC_CONTROL_1_OFFS, 0, HR2_TOP_MISC_CONTROL_1_CMIC_TO_XG_PLL0_SW_OVWR_MASK |
+	    HR2_TOP_MISC_CONTROL_1_CMIC_TO_XG_PLL1_SW_OVWR_MASK | HR2_TOP_MISC_CONTROL_1_CMIC_TO_BS_PLL0_SW_OVWR_MASK |
+	    HR2_TOP_MISC_CONTROL_1_CMIC_TO_BS_PLL1_SW_OVWR_MASK);
+	return s.bad;
+}
+
+/* ---- A2: XLPORT XGXS + MAC reset ---- */
+
+#define XGXS_STEP_US	990	/* sleep_usec 1100 (drv_common.c:4047) -10 %; the oracle does not model waits */
+#define XGXS_RESET_MS	9	/* (sleep_usec + 10000) = 11.1 ms after RSTB_HW low (:4130), -10 % rounded down; udelay() caps at 2 ms */
+#define XMAC_RESET_US	9	/* sal_udelay(10) (hurricane2.c:3190), -10 % */
+
+/* _soc_xgxs_reset_single_tsc (soc/common/drv.c:4044-4155), lcpll default 1; HR2 has no iddq_new_default. */
+static void xgxs_reset(struct sdk *s, u32 blk)
+{
+	u32 v = rreg(s, blk, HR2_XLPORT_XGXS0_CTRL_REG_OFFS);
+
+	v |= HR2_XLPORT_XGXS0_CTRL_REG_REFIN_EN_MASK;
+	wreg(s, blk, HR2_XLPORT_XGXS0_CTRL_REG_OFFS, v);
+	v &= ~HR2_XLPORT_XGXS0_CTRL_REG_PWRDWN_MASK;
+	wreg(s, blk, HR2_XLPORT_XGXS0_CTRL_REG_OFFS, v);
+	udelay(XGXS_STEP_US);
+	v &= ~HR2_XLPORT_XGXS0_CTRL_REG_RSTB_HW_MASK;
+	wreg(s, blk, HR2_XLPORT_XGXS0_CTRL_REG_OFFS, v);
+	mdelay(XGXS_RESET_MS);
+	v |= HR2_XLPORT_XGXS0_CTRL_REG_RSTB_HW_MASK;
+	wreg(s, blk, HR2_XLPORT_XGXS0_CTRL_REG_OFFS, v);
+	udelay(XGXS_STEP_US);
+	v |= HR2_XLPORT_XGXS0_CTRL_REG_RSTB_REFCLK_MASK;
+	wreg(s, blk, HR2_XLPORT_XGXS0_CTRL_REG_OFFS, v);
+	v |= HR2_XLPORT_XGXS0_CTRL_REG_RSTB_PLL_MASK;
+	wreg(s, blk, HR2_XLPORT_XGXS0_CTRL_REG_OFFS, v);
+}
+
+/* A2: soc_hurricane2_tsc_reset (hurricane2.c:3175): XGXS reset of every XLPORT block, then the XMAC0_RESET pulse. Production: no XLPORT blocks in cfg->blks. */
+int bcm_hr2_tsc_reset(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+	u32 i, v;
+
+	for (i = 0; i < cfg->nxl; i++)
+		if (blk_on(cfg, BLK_XLPORT0 + i))
+			xgxs_reset(&s, BLK_XLPORT0 + i);
+	for (i = 0; i < cfg->nxl; i++) {
+		if (!blk_on(cfg, BLK_XLPORT0 + i))
+			continue;
+		v = rreg(&s, BLK_XLPORT0 + i, HR2_XLPORT_MAC_CONTROL_OFFS) | HR2_XLPORT_MAC_CONTROL_XMAC0_RESET_MASK;
+		wreg(&s, BLK_XLPORT0 + i, HR2_XLPORT_MAC_CONTROL_OFFS, v);
+		udelay(XMAC_RESET_US);
+		wreg(&s, BLK_XLPORT0 + i, HR2_XLPORT_MAC_CONTROL_OFFS, v & ~HR2_XLPORT_MAC_CONTROL_XMAC0_RESET_MASK);
+	}
+	return s.bad;
+}
+
+/* ---- A3: IPIPE/EPIPE table reset ---- */
+
+#define HW_RESET_POLL_US	10	/* DONE poll interval; the oracle does not model waits */
+#define HW_RESET_LIMIT_US	410	/* 0x8000 entries at 1 per core clock (>= 100 MHz) = 330 us, x1.25; SDK 50 ms (hurricane2.c:1886) */
+#define HU2_L3_DEFIP_ENTRIES	64	/* SOC_MEM_INFO index count on HR2; regdb shows the superset 512 */
+
+/* DONE poll of an ING/EGR_HW_RESET_CONTROL register; expiry = logged, counted as a failed op (SDK warns and goes on). */
+static void hw_reset_wait(struct sdk *s, u32 blk, u32 addr, u32 done, const char *what)
+{
+	u32 us;
+
+	for (us = 0; us <= HW_RESET_LIMIT_US; us += HW_RESET_POLL_US) {
+		if (rreg(s, blk, addr) & done)
+			return;
+		udelay(HW_RESET_POLL_US);
+	}
+	pr_err("bcm-cmic: %s DONE not set within %u us (waited %u us)\n", what, HW_RESET_LIMIT_US, us);
+	s->bad++;
+}
+
+/* soc_mem_clear hardware path (soc/common/mem.c:9722-9830): the register value is the memory base (stage, number, offset). */
+static void pipe_hw_clear(struct sdk *s, u32 blk, u32 base, u32 count)
+{
+	if (blk == BLK_IPIPE) {
+		wreg(s, blk, HR2_ING_HW_RESET_CONTROL_1_OFFS, base);
+		wreg(s, blk, HR2_ING_HW_RESET_CONTROL_2_OFFS, FIELD_PREP(HR2_ING_HW_RESET_CONTROL_2_COUNT_MASK, count) |
+		     HR2_ING_HW_RESET_CONTROL_2_VALID_MASK);
+		hw_reset_wait(s, blk, HR2_ING_HW_RESET_CONTROL_2_OFFS, HR2_ING_HW_RESET_CONTROL_2_DONE_MASK, "ING_HW_RESET_CONTROL_2");
+		wreg(s, blk, HR2_ING_HW_RESET_CONTROL_2_OFFS, 0);
+		wreg(s, blk, HR2_ING_HW_RESET_CONTROL_1_OFFS, 0);
+	} else {
+		wreg(s, blk, HR2_EGR_HW_RESET_CONTROL_0_OFFS, base);
+		wreg(s, blk, HR2_EGR_HW_RESET_CONTROL_1_OFFS, FIELD_PREP(HR2_EGR_HW_RESET_CONTROL_1_COUNT_MASK, count) |
+		     HR2_EGR_HW_RESET_CONTROL_1_VALID_MASK);
+		hw_reset_wait(s, blk, HR2_EGR_HW_RESET_CONTROL_1_OFFS, HR2_EGR_HW_RESET_CONTROL_1_DONE_MASK, "EGR_HW_RESET_CONTROL_1");
+		wreg(s, blk, HR2_EGR_HW_RESET_CONTROL_1_OFFS, 0);
+		wreg(s, blk, HR2_EGR_HW_RESET_CONTROL_0_OFFS, 0);
+	}
+}
+
+#define CAM_CLEAR(s, blk, m, n)	pipe_hw_clear(s, blk, MEM_BASE(m), n)
+
+/* A3: soc_hurricane2_pipe_mem_clear (hurricane2.c:1840): RESET_ALL of both pipes, then the CAM list (:1848-1861, :1926-1939). */
+int bcm_hr2_pipe_reset(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+
+	wreg(&s, BLK_IPIPE, HR2_ING_HW_RESET_CONTROL_1_OFFS, 0);
+	wreg(&s, BLK_IPIPE, HR2_ING_HW_RESET_CONTROL_2_OFFS, HR2_ING_HW_RESET_CONTROL_2_RESET_ALL_MASK |
+	     HR2_ING_HW_RESET_CONTROL_2_VALID_MASK | FIELD_PREP(HR2_ING_HW_RESET_CONTROL_2_COUNT_MASK, 0x8000));	/* largest IPIPE table, :1870 */
+	wreg(&s, BLK_EPIPE, HR2_EGR_HW_RESET_CONTROL_0_OFFS, 0);
+	wreg(&s, BLK_EPIPE, HR2_EGR_HW_RESET_CONTROL_1_OFFS, HR2_EGR_HW_RESET_CONTROL_1_RESET_ALL_MASK |
+	     HR2_EGR_HW_RESET_CONTROL_1_VALID_MASK | FIELD_PREP(HR2_EGR_HW_RESET_CONTROL_1_COUNT_MASK, 0x4000));	/* largest EPIPE table, :1878 */
+	hw_reset_wait(&s, BLK_IPIPE, HR2_ING_HW_RESET_CONTROL_2_OFFS, HR2_ING_HW_RESET_CONTROL_2_DONE_MASK, "ING_HW_RESET_CONTROL_2");
+	hw_reset_wait(&s, BLK_EPIPE, HR2_EGR_HW_RESET_CONTROL_1_OFFS, HR2_EGR_HW_RESET_CONTROL_1_DONE_MASK, "EGR_HW_RESET_CONTROL_1");
+	wreg(&s, BLK_IPIPE, HR2_ING_HW_RESET_CONTROL_2_OFFS, 0);
+	wreg(&s, BLK_EPIPE, HR2_EGR_HW_RESET_CONTROL_1_OFFS, 0);
+	/* VLAN_SUBNET*: mem.c:9633 returns unavailable on HR2 */
+	CAM_CLEAR(&s, BLK_IPIPE, VFP_TCAM, HR2_MEM_VFP_TCAM_INDEX_MAX + 1);
+	CAM_CLEAR(&s, BLK_IPIPE, L2_USER_ENTRY, HR2_MEM_L2_USER_ENTRY_INDEX_MAX + 1);
+	CAM_CLEAR(&s, BLK_IPIPE, L2_USER_ENTRY_ONLY, HR2_MEM_L2_USER_ENTRY_ONLY_INDEX_MAX + 1);
+	CAM_CLEAR(&s, BLK_IPIPE, L3_DEFIP, HU2_L3_DEFIP_ENTRIES);
+	CAM_CLEAR(&s, BLK_IPIPE, L3_DEFIP_ONLY, HU2_L3_DEFIP_ENTRIES);
+	CAM_CLEAR(&s, BLK_IPIPE, FP_TCAM, HR2_MEM_FP_TCAM_INDEX_MAX + 1);
+	CAM_CLEAR(&s, BLK_IPIPE, FP_GLOBAL_MASK_TCAM, HR2_MEM_FP_GLOBAL_MASK_TCAM_INDEX_MAX + 1);
+	CAM_CLEAR(&s, BLK_IPIPE, CPU_COS_MAP, HR2_MEM_CPU_COS_MAP_INDEX_MAX + 1);
+	CAM_CLEAR(&s, BLK_IPIPE, CPU_COS_MAP_ONLY, HR2_MEM_CPU_COS_MAP_ONLY_INDEX_MAX + 1);
+	CAM_CLEAR(&s, BLK_EPIPE, EFP_TCAM, HR2_MEM_EFP_TCAM_INDEX_MAX + 1);
+	return s.bad;
+}
+
 /* soc_mem_write of a MMU_IPMC_VLAN_TBL entry on HR2 with the SDK-50996 read-back check (soc/common/mem.c:15771-15850). */
 static void ipmc_vlan_write(struct sdk *s, u32 index, u32 *w)
 {

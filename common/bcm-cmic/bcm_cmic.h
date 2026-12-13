@@ -239,6 +239,12 @@ int bcm_hr2_field_enable(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
 int bcm_hr2_l3_port_enable(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 /* B6g: MMU limits by port class after bcm_hu_cosq_init (stock application values). */
 int bcm_hr2_mmu_classes(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+/* A1: TOP PLL/soft reset. */
+int bcm_hr2_top_reset(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+/* A2: XLPORT TSC/XGXS reset + XMAC reset pulse (XLPORT blocks in cfg->blks only). */
+int bcm_hr2_tsc_reset(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+/* A3: IPIPE/EPIPE hardware table reset + CAM clear. */
+int bcm_hr2_pipe_reset(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 /* B6h: per-port counter clear (Ethernet ports, then the HiGig ports). */
 int bcm_hr2_stat_clear_ports(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 /* Unit 1 (generated from the stock unit-1 trace): cold init = CMIC ring map/timeout/MIIM rate + the filtered write list. */
