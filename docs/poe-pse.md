@@ -120,3 +120,53 @@ Issue #26 (bench #28). Register facts and stock sequence: [poe.md](poe.md). Buil
 - hwmon per chip: `temp1_input`, `temp1_max` = stock alert limit of that chip (PoE-01..12 = 75,75,75,80,85,85,80,75,75,75,70,65 C, docs/board.md), `temp1_max_alarm`. The power scan logs a warning when the die reaches / leaves the limit.
 - `temp_shed_c` (default 0 = off): when a chip reaches this many degrees C all its ports are shut and blocked (enable by hand after it cooled). TCUT shutdown stays chip-side.
 - Bench 2026-11-23: chips 45-59 C idle (two cameras), limits as above, no alarm; `temp_shed_c=56` shut and blocked the ports of the chips at 57 C within a scan.
+
+## Class-based budget (#154, `class_budget=1`, default OFF)
+
+- Off: nothing changes (flat 30 W reservation per enabled port, measured watcher). On: the power scan (`bcm_watch`) reads 0x0c..0x0f of a chip that has a powered port (4 extra bytes, no clear-on-read register) and sums the 802.3at PSE output per detected class.
+- Class power: class 1 = 4 W, 2 = 7 W, 3 and 0 = 15.4 W, 4 = 30 W. Status nibble not 4 (detect not good) or class bits undefined = 30 W (never under-reserve).
+- Limits: `class_limit_mw` (default 436000, 0 = off), `class_card_mw` (default 0 = off; chips PoE-01..06 = card 0, PoE-07..12 = card 1; split unmeasured). `class_total_mw` = last sum.
+- Over a limit: the port with the highest shed value is shut and blocked (`blocked_class_budget` in `portN_status`), repeat until under. Shed value = front port number (port order: highest port number goes first); DT `brcm,port-priority = <p0 p1 p2 p3>` per chip overrides (higher value = shed first, ties: newest powered).
+- Block is cleared by `portN_enable` = 1 (as for the measured watcher), no automatic retry.
+- Limits of this mode: the chip is in auto mode and powers a port by itself on classification; the driver can only shut a port after the scan sees power-good + class (<= `power_poll_ms` + scan time, 1 s default). It never raises power or enables a port. Pre-power refusal needs semi-auto (reg 0x12 field 2 + push reg 0x19, both unused by stock, firmware `st_power_request` handles semi, unverified): future step, not implemented.
+- DT budget (regulators, 1440 W) and `budget_mw` are independent of this and keep reserving 30 W per enabled port; with a real 436 W DT budget the 15th enable would be refused at enable time, so leave the DT budget at 1440 W while using the class budget.
+- Host tests: `scripts/poe_harness.py` scenarios `class_*` (48 class 1/2 fit, 15th class-4 port shed, class 0 / unknown, DT priority, card cap, block clear).
+
+## ethtool --set-pse / --show-pse (#155, `us48_cmic pse_attach=1`, default OFF)
+
+- Corrects section 2: the ge ports DO have a `phy_device` (phylib MDIO buses `us48_cmic_mdio.c`, `phy_connect_direct` in `us48_phy_connect`). What was missing: `phydev->psec` is set only by `fwnode_mdiobus_register_phy()` for a DT child of an MDIO bus carrying `pses`. `us48_cmic` registers its buses without DT children, and `phy_mask` would be forced to ~0 by `of_mdiobus_register`, so all 48 PHYs would have to be listed.
+- Rejected: `pses` on MDIO PHY nodes. The PHY registration would return `-EPROBE_DEFER` until `bcm59111` registered its PIs, so the network would wait for the PoE firmware load (about 5 s) and never come up when `bcm59111` fails.
+- Implemented: `of_pse_control_get(port_node, phydev)` at `us48_phy_connect` (ndo_open) and `pse_control_put` at `us48_phy_disconnect` (ndo_stop), only with `pse_attach=1`. Not-yet-registered PSE = info line, retried at the next open. DT: patch 0038 (`scripts/poe_dts_pses.py`) labels the 48 PIs `pse_pi_<front>` and adds `port@<hex front>` nodes `{ reg; label = "geN"; pses }` in the unit 0 `ethernet-ports` and the unit 1 `cmic` node (looked up by `us48_port_node()`).
+- Limits (kernel structure, not fixable in the driver):
+  - ethnl reaches the PSE through `netdev->phydev` / the PHY topology, both filled only while the PHY is attached = port open. `--show-pse` / `--set-pse` on an admin-down port fails; sysfs `portN_enable` stays the control for down ports.
+  - A held `pse_control` takes `try_module_get(bcm59111)`: `rmmod bcm59111` (module-reload tests, `fw_reset`) fails while any attached port is open.
+  - `pse_control_put` of the last reference calls `regulator_disable()` when the core's `admin_state_enabled` is set (initialised from the chip, so 1 for every boot-enabled port): closing a port may cut that PI through the regulator, or log an unbalanced disable. Unverified, board test below.
+  - The core's own enable path (`regulator_enable` -> `pi_enable`) runs `bcm_pi_enable` under `pcdev.lock` as the driver expects; the DT `vpwr-supply` budget and `budget_mw` apply to it as for sysfs.
+- Board test (needs the 0038 DT in the kernel = RAM boot/flash, then module reload with `pse_attach=1`): with the bench PD on a port, `ip link set geN up`, `ethtool --show-pse geN` (admin, power status, class), `--set-pse geN c33-admin-control disable/enable` (PD loses / regains power, `portN_status` follows), then `ip link set geN down` and check the PI state and dmesg for a regulator warning; `rmmod bcm59111` must fail while a port is up and succeed after all are down. Scope: PHY attach path = full regression per CLAUDE.md only if `pse_attach` is made default.
+
+## Event path (#148, `int_poll_ms`, default 0 = OFF)
+
+- Why not an IRQ: `us48_cca_gpio` has no irqchip; the ChipcommonA interrupt (SPI 91) is shared with the UARTs. An irqchip written without a board could storm a shared line, so the INT pin is read as a level instead (one MMIO read of CCA DIN per poll, non-clearing).
+- Pins: card 0 = CCA 8, card 1 = CCA 1 (stock handler `0x1087680`, poe.md 8), active low. DT `int-gpios` on the first chip of each card (PoE-01, PoE-07; mainline 0039, `scripts/poe_dts_pses.py --int`). The chip registers read are listed below.
+- Flow per card worker (`bcm_card_event`, every `int_poll_ms`): pin low -> for each of the card's 6 chips read `0x00`; bit 1 (power good) -> read `0x03`, bits 7:4 = port; bit 2 (disconnect) -> read `0x07`, bits 7:4 = port. Counts go to sysfs `events` (`pwr_good a b c d disconnect a b c d int_polls N handled N`). A handled event kicks the power scan at once (LEDs, measured and class budget react within the event instead of up to `power_poll_ms`).
+- Never read: `0x05`, `0x09`, `0x0B` (clear on read, poe-fw.md 4). INT bits other than 1/2 (TCUT/TSTA/SUP) are logged once per chip and left alone: INT stays low, the worker backs off (x2 per poll after 10 idle polls, to 1000 ms) instead of storming; a handled event resets the period.
+- Period: 100 ms suggested = a third of the firmware's 300 ms disconnect timer (poe-fw.md 11); 12 chips x 1 byte only while INT is low, one GPIO read otherwise.
+- Not done: `PSE_EVENT_*` notification to the pse core (`devm_pse_irq_helper` needs an IRQ number), and the core's dynamic budget strategies that depend on it.
+- Host tests: `scripts/poe_harness.py` scenarios `event_*` (idle = pin read only; one 0x03/0x07 read per event; card separation; 20 plug cycles with no missed event; unhandled INT bit backs off and never touches 0x05/0x09/0x0B; unbind stops the worker).
+- Board test (needs DT 0039 in the kernel = RAM boot, then `insmod bcm59111 ... int_poll_ms=100`): bench PD (#28) on one port; `cat events` before / after unplug + plug: one `pwr_good` and one `disconnect` count per change; idle ports: `int_polls` stays 0; 20 plug cycles = 20 + 20 counts; I2C trace or `rd` accounting shows no read of 0x05/0x09/0x0b; fans quiet, board reachable.
+
+## PoE policy with `pse_attach=1` (#155, Dan 2026-12-13)
+- Admin-down of a front port cuts that port's PoE; admin-up restores the PI admin state held before (`us48_poe`, `us48_cmic_poe.h`).
+- `us48_pse_put` at ndo_stop: reads the admin state (`pse_ethtool_get_status`), records it per port, then `pse_control_put` (pse core `__pse_control_release` calls `regulator_disable` when the core's `admin_state_enabled` is set = the disable).
+- `us48_pse_get` at ndo_open: new control re-reads the PI from hardware; if the recorded state was enabled, `pse_ethtool_set_config(enable)`. A PI disabled by ethtool/sysfs before the stop is recorded off and stays off. First open: nothing recorded, nothing restored.
+- Module removal: `us48_remove_common` sets `u->removing`; the put runs under `bcm59111_pse_hold(true)` (resolved with `symbol_get`, no load-order dependency), `bcm_pi_disable` returns 0 without a register write while held. No PoE change on any of the 48 ports.
+- Harness: scripts/poe_harness.py `poe_*` scenarios run the bcm59111 side plus a model of the cmic hooks (shared pure logic in `us48_cmic_poe.h`); the real hooks need the board.
+- Not covered: PI changed by sysfs while the port is down is not tracked (restore uses the state recorded at the stop).
+- Default: `pse_attach` stays 0 until the board test below passes.
+- Board test (camera on ge3 = PoE-01 port 3; chips `i2cget -f -y {7,8} 0x28..0x2d 0x12`, expect 0xff):
+  1. `ip link set ge3 up`; `ethtool --show-pse ge3` = enabled, delivering.
+  2. `ip link set ge3 down`: `port3_status` disabled, 0x12 on that chip loses port 3 (0xcf); other ports unchanged.
+  3. `ip link set ge3 up`: PoE back (`delivering` within the detect time), 0x12 = 0xff.
+  4. `ethtool --set-pse ge3 c33-admin-control disable`; `down`; `up`: stays disabled; `enable`: delivering.
+  5. With all ports up/down mixed, `rmmod us48_cmic; modprobe us48_cmic pse_attach=1`: all 12 chips 0x12 = 0xff (or the previous value), camera never loses power, no dmesg warning ("bcm59111_pse_hold missing").
+  6. `rmmod bcm59111` refused while a port is attached (expected).

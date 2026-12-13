@@ -12,6 +12,7 @@
 #include <linux/workqueue.h>
 
 #include "bcm_cmic.h"
+#include "us48_cmic_poe.h"
 
 #define CMIC_BAR		2
 #define DMA_CTRL(ch)		(0x31140 + 4 * (ch))
@@ -118,6 +119,7 @@ struct us48_port {
 	u16 vid;			/* private VLAN id (hwdb_gen ports_c: HW_CONST_VID_PRIVATE_BASE + front) */
 	bool open;
 	bool registered;
+	struct us48_poe poe;		/* PoE admin state across admin-down/up (#155) */
 	bool rx_tuned;			/* xe: one RX restart after the first link up (#87) */
 	bool copper_ready;		/* copper: MAC/PHY/VLAN bring-up done (first ndo_open) */
 	s8 fw_mode;			/* xe: lane FIRMWARE_MODE set (0 optic, 2 DAC); -1 = TSC not initialised */
@@ -205,6 +207,7 @@ struct us48_cmic {
 	struct delayed_work xe_pwr_work;
 	spinlock_t tx_lock;
 	int nopen;
+	bool removing;			/* module removal: port closes must leave PoE untouched (#155) */
 	bool quiesced;			/* DMA stopped for good: NAPI must not re-arm RX */
 	__le32 *rx_dcb;			/* RX_RING x 16 words */
 	dma_addr_t rx_dcb_dma;
@@ -379,6 +382,7 @@ int us48_mdio_register(struct us48_cmic *u);
 struct phy_device *us48_port_phy(const struct us48_port *p);
 int us48_phy_init(void);
 void us48_phy_exit(void);
+struct fwnode_handle *us48_port_node(struct us48_cmic *u, u8 front);	/* DT ethernet-ports child with reg = front, put after use */
 int us48_phy_connect(struct us48_port *p);	/* ndo_open, no driver lock held */
 void us48_phy_start(struct us48_port *p);
 void us48_phy_stop(struct us48_port *p);

@@ -9,9 +9,16 @@
 #include <linux/delay.h>
 #include <linux/module.h>
 #include <linux/phy.h>
+#include <linux/of.h>
+#include <linux/property.h>
+#include <linux/pse-pd/pse.h>
+#include <linux/rtnetlink.h>
 
 #include "bcm-phy-lib.h"
 #include "us48_cmic.h"
+
+/* Resolved at run time with symbol_get: no load-order dependency on bcm59111. */
+extern void bcm59111_pse_hold(bool hold);
 
 #define US48_PHY_ID_GPHY	0x600d85b0
 #define US48_PHY_ID_OCTAL	0x600d8450	/* live ID 0x600d845b: revision nibble masked */
@@ -26,6 +33,9 @@
 static bool phy_ecd;
 module_param(phy_ecd, bool, 0644);
 MODULE_PARM_DESC(phy_ecd, "1 = ethtool --cable-test runs the BCM54xx ECD (exp 0x0fc0..); not yet proven on the BCM54282");
+static bool pse_attach = true;
+module_param(pse_attach, bool, 0444);
+MODULE_PARM_DESC(pse_attach, "attach the DT port node's pses (PoE PI) to the PHY while the port is open: ethtool --show-pse/--set-pse (#155); admin-down cuts the port PoE, admin-up and module removal as in docs/poe-pse.md; pins bcm59111; default on (#155)");
 static bool phy_eee;
 module_param(phy_eee, bool, 0444);
 MODULE_PARM_DESC(phy_eee, "1 = report EEE abilities and drive the LPI feature bits; the MAC has no LPI support yet");
@@ -314,6 +324,91 @@ static void us48_adjust_link(struct net_device *nd)
 		    !ph->link ? "" : ph->speed == SPEED_1000 ? " 1000M" : ph->speed == SPEED_100 ? " 100M" : " 10M");
 }
 
+/* #155: ethnl finds the PSE through the attached PHY (netdev->phydev), so the control lives exactly as long as the attachment. */
+static void us48_pse_get(struct us48_port *p, struct phy_device *ph)
+{
+	struct pse_control_config cfg = { .c33_admin_control = ETHTOOL_C33_PSE_ADMIN_STATE_ENABLED };
+	struct netlink_ext_ack extack = {};
+	struct fwnode_handle *fw;
+	struct pse_control *psec;
+	int ret;
+
+	if (!pse_attach || ph->psec)
+		return;
+	fw = us48_port_node(p->u, p->cfg->front);
+	if (!fw)
+		return;
+	if (!fwnode_property_present(fw, "pses")) {
+		fwnode_handle_put(fw);
+		return;
+	}
+	psec = of_pse_control_get(to_of_node(fw), ph);
+	fwnode_handle_put(fw);
+	if (IS_ERR(psec)) {
+		netdev_dbg(p->ndev, "no PSE control yet (%pe): retried by pse_rescan / the next open\n", psec);
+		return;
+	}
+	ph->psec = psec;
+	if (!us48_poe_restore(&p->poe))
+		return;
+	ret = pse_ethtool_set_config(psec, &extack, &cfg);
+	if (ret)
+		netdev_warn(p->ndev, "PoE restore after admin-up failed: %d\n", ret);
+}
+
+/* S15us48-poe writes 1 after bcm59111 loads: ports opened earlier at boot get their PSE control without a link bounce. */
+static int us48_pse_rescan_set(const char *val, const struct kernel_param *kp)
+{
+	struct net_device *nd;
+
+	rtnl_lock();
+	for_each_netdev(&init_net, nd) {
+		struct phy_device *ph = us48_is_port(nd) ? nd->phydev : NULL;
+
+		if (ph)
+			us48_pse_get(netdev_priv(nd), ph);
+	}
+	rtnl_unlock();
+	return 0;
+}
+
+static const struct kernel_param_ops pse_rescan_ops = { .set = us48_pse_rescan_set };
+module_param_cb(pse_rescan, &pse_rescan_ops, NULL, 0200);
+
+/* Admin-down releases the control (the PSE core disables an enabled PI); module removal holds the disable. */
+static void us48_pse_put(struct us48_port *p, struct phy_device *ph)
+{
+	struct ethtool_pse_control_status st = {};
+	struct netlink_ext_ack extack = {};
+	void (*hold)(bool) = NULL;
+	bool removing = us48_poe_hold_on_put(READ_ONCE(p->u->removing));
+
+	if (!ph->psec)
+		return;
+	if (removing) {
+		hold = symbol_get(bcm59111_pse_hold);
+		if (hold)
+			hold(true);
+		else
+			netdev_warn(p->ndev, "bcm59111_pse_hold missing: PoE may be cut on removal\n");
+	} else {
+		/* get_status can fail on later fields (class of an unpowered port); the admin state is filled first */
+		pse_ethtool_get_status(ph->psec, &extack, &st);
+		if (st.c33_admin_state <= ETHTOOL_C33_PSE_ADMIN_STATE_UNKNOWN) {
+			netdev_warn(p->ndev, "PoE admin state unreadable at stop: not restored at the next open\n");
+			p->poe.valid = false;
+		} else {
+			us48_poe_stop(&p->poe, st.c33_admin_state == ETHTOOL_C33_PSE_ADMIN_STATE_ENABLED);
+		}
+	}
+	pse_control_put(ph->psec);
+	ph->psec = NULL;
+	if (hold) {
+		hold(false);
+		symbol_put(bcm59111_pse_hold);
+	}
+}
+
 /* ndo_open (re-attached on every open, detached in ndo_stop), no driver lock held (phydev->lock is taken before link_lock by adjust_link). */
 int us48_phy_connect(struct us48_port *p)
 {
@@ -332,6 +427,7 @@ int us48_phy_connect(struct us48_port *p)
 	if (ret) {
 		netdev_err(p->ndev, "phy_connect_direct failed (%d)\n", ret);
 	} else {
+		us48_pse_get(p, ph);
 		us48_ls_port_add(p);
 		us48_phy_dump(ph, "connect");
 	}
@@ -350,6 +446,7 @@ void us48_phy_disconnect(struct us48_port *p)
 {
 	if (p->ndev->phydev) {
 		us48_ls_port_del(p);
+		us48_pse_put(p, p->ndev->phydev);
 		phy_disconnect(p->ndev->phydev);
 	}
 }
