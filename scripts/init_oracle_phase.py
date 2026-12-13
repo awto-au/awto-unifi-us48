@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """init_oracle_phase: SDK hooks alone vs the stock ops of their phases, op by op (#233).
 
-Usage: python3 scripts/init_oracle_phase.py [--full] [A5,A7,A8,A9,A10,A11,B1,B2,B3,B4,B5]
+Usage: python3 scripts/init_oracle_phase.py [--full] [A4,A5,A7,A8,A9,A10,A11,B1,B2,B3,B4,B5,B6a..B6h]   (sub-phases: SUBPHASES in init_oracle.py)
 - Per phase: builds the hook alone (tools/init_oracle_hooks_entry.c, mock with regdb reset values + PRELOAD below), compares
   the op sequence (kind, block, address, data) and the final value per key with the stock ops of that phase.
 - Default = production config: only what the replay kept (filter of gen_bcm_hr2_init.py: no GPORT1/2, XLPORT, SER, EPC_LINK, late/zero tables).
   --full = every GPORT/XLPORT block and EPC_LINK on, against all stock ops of the phase (A5: blk 5/6 stay out, XLPORT_MIB_RESET is not in C).
-  A11/B2/B3/B5 start from the stock register/memory state before the phase (rst lines) and are only comparable replay-equivalent (the zero-table writes are not in C).
+  A11/B2/B3/B5/B6x start from the stock register/memory state before the phase (rst lines) and are only comparable replay-equivalent (the zero-table writes are not in C).
 - Exit 0 only with no mismatch and no ours-only keys. Log: tmp/logs/init_oracle.log
 """
 import pathlib

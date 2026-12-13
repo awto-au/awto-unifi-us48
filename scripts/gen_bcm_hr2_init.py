@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """gen_bcm_hr2_init — filtered stock unit-0 S-channel write trace -> common/bcm-cmic/bcm_cmic_hr2_init_data.h.
 
-Usage: scripts/gen_bcm_hr2_init.py [--unit 0|1] [--skip-phases A5,A7,...|none]   (default 0; unit 1 -> bcm_cmic_hr2_init1_data.h, CPU + xe ports 26/27 + XLPORT0, no x file)
+Usage: scripts/gen_bcm_hr2_init.py [--unit 0|1] [--skip-phases A4,A5,...,B6h|none]   (default 0; unit 1 -> bcm_cmic_hr2_init1_data.h, CPU + xe ports 26/27 + XLPORT0, no x file)
 - --skip-phases (unit 0, default all of them, none = full replay): ops of those init_phases.PHASES ids are not emitted; one hook marker
   (cat 0xfd, index in HOOKS) stands at the first op of each run, bcm_cmic_hr2_init.c calls the C replacement there (docs/sdk-init-map.md).
 - Input: tmp/schan_stock_init.log (raw S-channel trace, unit u0) + tmp/schan_stock_writes.txt (register names per seq).
