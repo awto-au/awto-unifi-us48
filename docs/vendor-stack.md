@@ -50,7 +50,7 @@ Blind spots of every capture: MIIM (CMC0 page 0x31000), DMA/DCB payloads (L2 mod
 | Tool | Limits | Run |
 |---|---|---|
 | `tools/bde_trace.c` | vtable accesses only; addresses fixed to switchdrvr sha d76ef864; `bde_trace_run.py` has no attach mode | `scripts/build_bde_trace.py`, `scripts/bde_trace_run.py` |
-| `tools/schan_trace.c` | S-channel request words only; has `-p PID` (attach) | `scripts/build_schan_trace.py` |
+| `tools/schan_trace.c` | S-channel request words only; has `-p PID` (attach). Never kill it while attached: it does not restore its breakpoint, switchdrvr then dies (stock hung, power cycle, 2026-12-12); leave it running until the power cycle. Prefer `reg_sweep.py` before/after diffs | `scripts/build_schan_trace.py` |
 | `tools/mmio_trace.c` | ARM mode only; STEPERR `pc=TRAMP+4` kills it, needs a power cycle | `scripts/build_bde_trace.py --mmio`, `bde_trace_run.py --tool mmio_trace` |
 | `tools/tsc_read.c` | read-only MIIM + S-channel | used by higig_dump.py, tsc_lane_dump.py |
 | stock helpers | FastPath CLI unprivileged; bcmsh/devshell need the admin flag (session+300) | `stock_ramboot.py`, `stock_wait_ready.py`, `stock_cli.py` |
