@@ -22,7 +22,8 @@ if [ -n "$M" ]; then
 fi
 grep -q ' /config jffs2' /proc/mounts || echo "rc: /config not mounted, settings will not persist" > /dev/kmsg
 # SP805 armed by awto-uboot (~46 s): the kernel driver feeds it (WATCHDOG_HANDLE_BOOT_ENABLED) until something opens /dev/watchdog
-syslogd -O /tmp/messages -s 256	# no SysV IPC in the kernel, so no logread; before the rc.d scripts so their logger lines land
+syslogd -O /tmp/messages -s 256 -R 192.168.25.11:514 -L	# no SysV IPC, so no logread; before rc.d so their logger lines land
+# -R: house log receiver on lizard (awto-terminal#165); -L keeps the local copy
 for s in /etc/rc.d/S*; do
 	[ -x "$s" ] && "$s" start
 done
