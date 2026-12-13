@@ -7,3 +7,4 @@ Module.symvers
 modules.order
 bcm_cmic*.c
 bcm_cmic.h
+bcm_hr2_sdk_init.c

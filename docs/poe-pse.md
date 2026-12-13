@@ -154,3 +154,19 @@ Issue #26 (bench #28). Register facts and stock sequence: [poe.md](poe.md). Buil
 - Not done: `PSE_EVENT_*` notification to the pse core (`devm_pse_irq_helper` needs an IRQ number), and the core's dynamic budget strategies that depend on it.
 - Host tests: `scripts/poe_harness.py` scenarios `event_*` (idle = pin read only; one 0x03/0x07 read per event; card separation; 20 plug cycles with no missed event; unhandled INT bit backs off and never touches 0x05/0x09/0x0B; unbind stops the worker).
 - Board test (needs DT 0039 in the kernel = RAM boot, then `insmod bcm59111 ... int_poll_ms=100`): bench PD (#28) on one port; `cat events` before / after unplug + plug: one `pwr_good` and one `disconnect` count per change; idle ports: `int_polls` stays 0; 20 plug cycles = 20 + 20 counts; I2C trace or `rd` accounting shows no read of 0x05/0x09/0x0b; fans quiet, board reachable.
+
+## PoE policy with `pse_attach=1` (#155, Dan 2026-12-13)
+- Admin-down of a front port cuts that port's PoE; admin-up restores the PI admin state held before (`us48_poe`, `us48_cmic_poe.h`).
+- `us48_pse_put` at ndo_stop: reads the admin state (`pse_ethtool_get_status`), records it per port, then `pse_control_put` (pse core `__pse_control_release` calls `regulator_disable` when the core's `admin_state_enabled` is set = the disable).
+- `us48_pse_get` at ndo_open: new control re-reads the PI from hardware; if the recorded state was enabled, `pse_ethtool_set_config(enable)`. A PI disabled by ethtool/sysfs before the stop is recorded off and stays off. First open: nothing recorded, nothing restored.
+- Module removal: `us48_remove_common` sets `u->removing`; the put runs under `bcm59111_pse_hold(true)` (resolved with `symbol_get`, no load-order dependency), `bcm_pi_disable` returns 0 without a register write while held. No PoE change on any of the 48 ports.
+- Harness: scripts/poe_harness.py `poe_*` scenarios run the bcm59111 side plus a model of the cmic hooks (shared pure logic in `us48_cmic_poe.h`); the real hooks need the board.
+- Not covered: PI changed by sysfs while the port is down is not tracked (restore uses the state recorded at the stop).
+- Default: `pse_attach` stays 0 until the board test below passes.
+- Board test (camera on ge3 = PoE-01 port 3; chips `i2cget -f -y {7,8} 0x28..0x2d 0x12`, expect 0xff):
+  1. `ip link set ge3 up`; `ethtool --show-pse ge3` = enabled, delivering.
+  2. `ip link set ge3 down`: `port3_status` disabled, 0x12 on that chip loses port 3 (0xcf); other ports unchanged.
+  3. `ip link set ge3 up`: PoE back (`delivering` within the detect time), 0x12 = 0xff.
+  4. `ethtool --set-pse ge3 c33-admin-control disable`; `down`; `up`: stays disabled; `enable`: delivering.
+  5. With all ports up/down mixed, `rmmod us48_cmic; modprobe us48_cmic pse_attach=1`: all 12 chips 0x12 = 0xff (or the previous value), camera never loses power, no dmesg warning ("bcm59111_pse_hold missing").
+  6. `rmmod bcm59111` refused while a port is attached (expected).

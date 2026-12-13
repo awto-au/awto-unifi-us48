@@ -925,6 +925,151 @@ static void neg_cor_read(void)
 	rd(b, 0x05);	/* a clear-on-read event register: the harness must flag it */
 }
 
+
+/* ---- us48_cmic PoE policy (#155): the cmic hooks (us48_pse_get/put) mirrored on a model of the pse core's admin state ---- */
+
+#include "../../us48-cmic/us48_cmic_poe.h"
+
+static bool core_adm[NCHIPS][4];	/* pcdev->pi[id].admin_state_enabled */
+static struct us48_poe port_mem[NCHIPS][4];
+
+static void core_en(struct bcm59111 *b, int c, int id) { if (!en(b, id)) core_adm[c][id] = true; }
+static void core_dis(struct bcm59111 *b, int c, int id) { if (!dis(b, id)) core_adm[c][id] = false; }	/* ethtool/sysfs disable */
+
+/* ndo_stop -> us48_pse_put: __pse_control_release disables the PI when the core thinks it is enabled */
+static void port_stop(struct bcm59111 *b, int c, int id, bool removing, bool use_hold)
+{
+	bool hold = us48_poe_hold_on_put(removing) && use_hold;
+
+	if (!removing)
+		us48_poe_stop(&port_mem[c][id], core_adm[c][id]);
+	if (hold)
+		bcm59111_pse_hold(true);
+	if (core_adm[c][id])
+		core_dis(b, c, id);
+	if (hold)
+		bcm59111_pse_hold(false);
+}
+
+/* ndo_open -> us48_pse_get: the core re-reads the PI from hardware, then the saved admin state is restored */
+static void port_open(struct bcm59111 *b, int c, int id)
+{
+	struct pse_admin_state as = {};
+
+	mutex_lock(&b->pcdev.lock);
+	bcm_pse_ops.pi_get_admin_state(&b->pcdev, id, &as);
+	mutex_unlock(&b->pcdev.lock);
+	core_adm[c][id] = as.c33_admin_state == ETHTOOL_C33_PSE_ADMIN_STATE_ENABLED;
+	if (us48_poe_restore(&port_mem[c][id]))
+		core_en(b, c, id);
+}
+
+static bool pi_on(int c, int id) { return (mchip[c].reg[0x12] >> (id * 2)) & 3; }
+
+static struct bcm59111 *poe_all_on(void)
+{
+	struct bcm59111 *b = NULL;
+
+	setup(true);
+	budget_mw = 2000000;
+	card_limit_mw = total_limit_mw = 2000000;	/* 48 x 30 W worst case: admin state, not budget, is under test */
+	memset(core_adm, 0, sizeof(core_adm));
+	memset(port_mem, 0, sizeof(port_mem));
+	for (int c = 0; c < NCHIPS; c++) {
+		b = probe(c);
+		for (int id = 0; id < 4; id++)
+			core_en(b, c, id);
+	}
+	return b;
+}
+
+static struct bcm59111 *chipb(int c) { return cl[c].dev.drvdata; }
+
+static void poe_down_up(void)
+{
+	poe_all_on();
+	CHECK(op12(0) == 0xff, "op-mode 0x%02x before", op12(0));
+	port_stop(chipb(0), 0, 2, false, true);
+	CHECK(!pi_on(0, 2), "admin-down must cut the port");
+	CHECK(pi_on(0, 0) && pi_on(0, 1) && pi_on(0, 3) && pi_on(1, 2), "other ports touched");
+	port_open(chipb(0), 0, 2);
+	CHECK(op12(0) == 0xff, "admin-up must restore, op-mode 0x%02x", op12(0));
+}
+
+static void poe_ethtool_disabled_stays(void)
+{
+	poe_all_on();
+	core_dis(chipb(0), 0, 1);	/* ethtool --set-pse disable (or us48-poe off) */
+	port_stop(chipb(0), 0, 1, false, true);
+	port_open(chipb(0), 0, 1);
+	CHECK(!pi_on(0, 1), "ethtool-disabled port came back on a down/up");
+	CHECK(pi_on(0, 0), "neighbour changed");
+	port_stop(chipb(0), 0, 1, false, true);
+	port_open(chipb(0), 0, 1);
+	CHECK(!pi_on(0, 1), "second down/up");
+}
+
+static void poe_state_per_port(void)
+{
+	poe_all_on();
+	core_dis(chipb(3), 3, 2);
+	for (int id = 0; id < 4; id++)
+		port_stop(chipb(3), 3, id, false, true);
+	CHECK(op12(3) == 0, "all four closed: op-mode 0x%02x", op12(3));
+	for (int id = 0; id < 4; id++)
+		port_open(chipb(3), 3, id);
+	CHECK(pi_on(3, 0) && pi_on(3, 1) && !pi_on(3, 2) && pi_on(3, 3), "restore op-mode 0x%02x", op12(3));
+	CHECK(op12(2) == 0xff, "other chip changed");
+}
+
+static void poe_remove_keeps_all(void)
+{
+	poe_all_on();
+	nwlog = 0;
+	for (int c = 0; c < NCHIPS; c++)
+		for (int id = 0; id < 4; id++)
+			port_stop(chipb(c), c, id, true, true);
+	for (int c = 0; c < NCHIPS; c++)
+		CHECK(op12(c) == 0xff, "chip %d op-mode 0x%02x after cmic removal", c, op12(c));
+	CHECK(nwlog == 0, "removal wrote %d registers", nwlog);
+}
+
+static void poe_remove_mixed_state(void)
+{
+	poe_all_on();
+	core_dis(chipb(5), 5, 0);
+	for (int c = 0; c < NCHIPS; c++)
+		for (int id = 0; id < 4; id++)
+			port_stop(chipb(c), c, id, true, true);
+	CHECK(op12(5) == 0xfc, "chip 5 op-mode 0x%02x", op12(5));
+	CHECK(op12(0) == 0xff && op12(11) == 0xff, "others changed");
+}
+
+static void poe_hold_released(void)
+{
+	poe_all_on();
+	port_stop(chipb(0), 0, 0, true, true);
+	CHECK(pi_on(0, 0), "held");
+	core_en(chipb(0), 0, 0);
+	port_stop(chipb(0), 0, 0, false, true);
+	CHECK(!pi_on(0, 0), "a later admin-down must still cut (hold leaked)");
+}
+
+static void neg_poe_remove_unheld(void)
+{
+	poe_all_on();
+	port_stop(chipb(0), 0, 0, true, false);
+	CHECK(pi_on(0, 0), "removal without the hold cut the port");
+}
+
+static void poe_boot_up_no_memory(void)
+{
+	poe_all_on();
+	port_stop(chipb(1), 1, 1, false, true);
+	port_open(chipb(2), 2, 1);	/* never closed before: nothing to restore */
+	CHECK(pi_on(2, 1) && !pi_on(1, 1), "state");
+}
+
 static const struct { const char *name; void (*fn)(void); } SC[] = {
 	{ "probe_stock", probe_stock }, { "probe_wrong_id", probe_wrong_id }, { "probe_id_other_revision", probe_id_other_revision },
 	{ "probe_no_answer", probe_no_answer }, { "probe_no_fw_load_off", probe_no_fw_load_off }, { "probe_readback_fail", probe_readback_fail },
@@ -943,6 +1088,11 @@ static const struct { const char *name; void (*fn)(void); } SC[] = {
 	{ "event_off_default", event_off_default }, { "event_power_good", event_power_good },
 	{ "event_disconnect_and_card1", event_disconnect_and_card1 }, { "event_20_cycles", event_20_cycles },
 	{ "event_unhandled_bit", event_unhandled_bit }, { "event_unbind", event_unbind },
+	{ "poe_down_up", poe_down_up }, { "poe_ethtool_disabled_stays", poe_ethtool_disabled_stays },
+	{ "poe_state_per_port", poe_state_per_port }, { "poe_remove_keeps_all", poe_remove_keeps_all },
+	{ "poe_remove_mixed_state", poe_remove_mixed_state }, { "poe_hold_released", poe_hold_released },
+	{ "poe_boot_up_no_memory", poe_boot_up_no_memory },
+	{ "neg_poe_remove_unheld", neg_poe_remove_unheld },
 	{ "neg_cor_read", neg_cor_read },
 };
 

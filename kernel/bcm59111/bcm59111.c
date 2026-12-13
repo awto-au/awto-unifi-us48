@@ -482,11 +482,27 @@ static void bcm_budget_release(void *data)
 	}
 }
 
+/* While held, pi_disable is a no-op: us48_cmic releases its pse controls on module removal, which must not touch PoE (#155). */
+static atomic_t poe_hold;
+
+void bcm59111_pse_hold(bool hold)
+{
+	if (hold)
+		atomic_inc(&poe_hold);
+	else
+		atomic_dec_if_positive(&poe_hold);
+}
+EXPORT_SYMBOL_GPL(bcm59111_pse_hold);
+
 static int bcm_pi_disable(struct pse_controller_dev *pcdev, int id)
 {
 	struct bcm59111 *b = to_bcm(pcdev);
 	struct regulator *supply = pcdev->pi[id].rdev ? pcdev->pi[id].rdev->supply : NULL;
-	int ret = set_op_mode(b, id, OP_SHUTDOWN);
+	int ret;
+
+	if (atomic_read(&poe_hold))
+		return 0;
+	ret = set_op_mode(b, id, OP_SHUTDOWN);
 
 	if (!ret) {
 		b->want[id] = false;

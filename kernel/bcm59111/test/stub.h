@@ -22,6 +22,7 @@ typedef int64_t ktime_t;
 #define __init
 #define __exit
 #define THIS_MODULE NULL
+#define EXPORT_SYMBOL_GPL(s)
 #define module_param(n, t, p)
 #define module_param_cb(n, o, a, p)
 #define MODULE_PARM_DESC(n, d)
@@ -86,6 +87,7 @@ typedef struct { int v; } atomic_t;
 static inline int atomic_read(atomic_t *a) { return a->v; }
 static inline void atomic_set(atomic_t *a, int i) { a->v = i; }
 static inline void atomic_inc(atomic_t *a) { a->v++; }
+static inline int atomic_dec_if_positive(atomic_t *a) { return a->v > 0 ? --a->v : a->v - 1; }
 static inline int atomic_xchg(atomic_t *a, int n) { int o = a->v; a->v = n; return o; }
 
 /* work: schedule only marks pending (and the requested delay); the test runs it with run_work() */

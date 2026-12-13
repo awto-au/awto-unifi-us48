@@ -1695,6 +1695,7 @@ void us48_remove_common(struct us48_cmic *u)
 {
 	int i;
 
+	WRITE_ONCE(u->removing, true);
 	us48_ser_tcam_stop(u);
 	us48_zc_unit_exit(u);
 	us48_ser_unit_exit(u);
