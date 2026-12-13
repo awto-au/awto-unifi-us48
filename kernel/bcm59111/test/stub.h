@@ -72,6 +72,7 @@ extern s64 stub_now_ms;
 void msleep(unsigned int ms);
 static inline ktime_t ktime_get(void) { return stub_now_ms; }
 static inline s64 ktime_to_ms(ktime_t t) { return t; }
+static inline u64 ktime_get_ns(void) { return (u64)stub_now_ms * 1000000ULL; }
 static inline unsigned long msecs_to_jiffies(unsigned int m) { return m; }
 
 struct mutex { int held; };

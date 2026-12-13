@@ -147,6 +147,18 @@ static unsigned int power_poll_ms = 1000;
 module_param(power_poll_ms, uint, 0444);
 MODULE_PARM_DESC(power_poll_ms, "scan period of the measured-power watcher; 0 = off. One scan of 12 chips is ~240 I2C byte reads");
 
+static unsigned int scan_us;
+module_param(scan_us, uint, 0444);
+MODULE_PARM_DESC(scan_us, "read-only: duration of the last power scan over all chips, microseconds (I2C speed bench, #152)");
+
+static unsigned int scan_count;
+module_param(scan_count, uint, 0444);
+MODULE_PARM_DESC(scan_count, "read-only: power scans done");
+
+static unsigned int scan_errs;
+module_param(scan_errs, uint, 0444);
+MODULE_PARM_DESC(scan_errs, "read-only: chip block reads of the power scan that failed (NACK, timeout)");
+
 static unsigned int total_mw;
 module_param(total_mw, uint, 0444);
 MODULE_PARM_DESC(total_mw, "read-only: total measured port power at the last scan");
@@ -993,6 +1005,7 @@ static void bcm_watch(struct work_struct *w)
 {
 	static unsigned int scan_n;
 	unsigned int total = 0;
+	u64 t0 = ktime_get_ns();
 	int i, id;
 
 	mutex_lock(&chips_lock);
@@ -1006,6 +1019,7 @@ static void bcm_watch(struct work_struct *w)
 		mutex_lock(&b->pcdev.lock);
 		/* one transfer per chip: STAT_PWR, TEMP and CM/VM of all 4 channels (was 2 + 4 reads per powered port) */
 		rc = rd_blk(b, SCAN_BASE, sc, SCAN_LEN);
+		scan_errs += !!rc;
 		pwr = rc ? rc : sc[REG_STAT_PWR - SCAN_BASE];
 		if (!rc) {
 			bcm_led_update(b, (pwr >> 4) & 0xf);
@@ -1041,6 +1055,8 @@ static void bcm_watch(struct work_struct *w)
 		mutex_unlock(&b->pcdev.lock);
 	}
 	scan_n++;
+	scan_count = scan_n;
+	scan_us = div64_u64(ktime_get_ns() - t0, 1000);
 	total_mw = total;
 	if (class_budget)
 		bcm_class_shed();

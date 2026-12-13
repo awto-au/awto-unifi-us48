@@ -482,6 +482,19 @@ static void over_budget_watcher(void)
 	CHECK(b0->blocked[2], "blocked again");
 }
 
+static void scan_counters(void)
+{
+	setup(true);
+	probe(0);
+	mchip[0].answers = true;
+	run_work(&watch_work.work);
+	run_work(&watch_work.work);
+	CHECK(scan_count == 2 && scan_errs == 0, "scans %u errs %u", scan_count, scan_errs);
+	mchip[0].answers = false;
+	run_work(&watch_work.work);
+	CHECK(scan_count == 3 && scan_errs == 1, "a NACKed chip block is counted: errs %u", scan_errs);
+}
+
 static void watcher_off(void)
 {
 	struct bcm59111 *b;
@@ -921,7 +934,7 @@ static const struct { const char *name; void (*fn)(void); } SC[] = {
 	{ "budget_module_cap", budget_module_cap }, { "budget_dt_chain", budget_dt_chain }, { "enable_fail_rollback", enable_fail_rollback },
 	{ "unbind_ports_off", unbind_ports_off }, { "status_class_power", status_class_power }, { "detect_states", detect_states },
 	{ "hwmon_values", hwmon_values }, { "over_temperature", over_temperature }, { "temp_limit_log", temp_limit_log },
-	{ "over_budget_watcher", over_budget_watcher }, { "watcher_off", watcher_off }, { "overload_and_counters", overload_and_counters },
+	{ "over_budget_watcher", over_budget_watcher }, { "watcher_off", watcher_off }, { "scan_counters", scan_counters }, { "overload_and_counters", overload_and_counters },
 	{ "no_clear_on_read_in_normal_paths", no_clear_on_read_in_normal_paths }, { "poll_logs_power_good", poll_logs_power_good },
 	{ "hwd_stock", hwd_stock }, { "hwd_awto", hwd_awto }, { "passive_guards", passive_guards }, { "passive_delay", passive_delay },
 	{ "class_off_default", class_off_default }, { "class_48_fit", class_48_fit }, { "class_48_class1", class_48_class1 },
