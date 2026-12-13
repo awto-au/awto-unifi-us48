@@ -247,6 +247,13 @@ int bcm_hr2_tsc_reset(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 int bcm_hr2_pipe_reset(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 /* B6h: per-port counter clear (Ethernet ports, then the HiGig ports). */
 int bcm_hr2_stat_clear_ports(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+/* B6i..B6n: HiGig opcode map, mirror, L3 defaults, OAM, HiGig port up, HiGig2 mode */
+int bcm_hr2_hg_opcode(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+int bcm_hr2_mirror_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+int bcm_hr2_l3_defaults(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+int bcm_hr2_oam_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+int bcm_hr2_hg_port_up(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+int bcm_hr2_hg2_mode(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 /* Unit 1 (generated from the stock unit-1 trace): cold init = CMIC ring map/timeout/MIIM rate + the filtered write list. */
 int bcm_hr2_u1_cold_init(struct bcm_cmic_unit *u, unsigned int mask, int *ops, int *errs);
 /* Unit 1 TSC0 xe49/xe50 10G SFI bring-up after a chip reset (bcm_cmic_hr2_tsc.c): fw = microcode image (us48-tsc.bin). */

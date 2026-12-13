@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """init_oracle_phase: SDK hooks alone vs the stock ops of their phases, op by op (#233).
 
-Usage: python3 scripts/init_oracle_phase.py [--full] [A1,A2,A3,A4,A5,A7,A8,A9,A10,A11,B1,B2,B3,B4,B5,B6a..B6h]   (sub-phases: SUBPHASES in init_oracle.py)
+Usage: python3 scripts/init_oracle_phase.py [--full] [A1,A2,A3,A4,A5,A7,A8,A9,A10,A11,B1,B2,B3,B4,B5,B6a..B6n]   (sub-phases: SUBPHASES in init_oracle.py)
 - Per phase: builds the hook alone (tools/init_oracle_hooks_entry.c, mock with regdb reset values + PRELOAD below), compares
   the op sequence (kind, block, address, data) and the final value per key with the stock ops of that phase.
 - Default = production config: only what the replay kept (filter of gen_bcm_hr2_init.py: no GPORT1/2, XLPORT, SER, EPC_LINK, late/zero tables).
@@ -18,7 +18,7 @@ from _cli import help_guard  # noqa: E402
 
 # Register state left by the previous phase (hooks run alone here); other reads: regdb reset values + scripts/init_oracle_preload.txt.
 # A11, B2, B3, B5: pre-state = the stock state (last write of every key) before the phase's first op, as "rst" lines (below written values).
-SEEDED = ("A11", "B1", "B2", "B3", "B4", "B5", "B6a", "B6b", "B6c", "B6d", "B6e", "B6f", "B6g", "B6h")
+SEEDED = ("A11", "B1", "B2", "B3", "B4", "B5", "B6a", "B6b", "B6c", "B6d", "B6e", "B6f", "B6g", "B6h", "B6i", "B6j", "B6k", "B6l", "B6m", "B6n")
 PRELOAD = {
     "A5": "",
     "A7": "",
@@ -28,6 +28,7 @@ PRELOAD = {
     "A11": "", "B1": "", "B2": "", "B3": "", "B4": "", "B5": "",
     "A4": "", "A3": "", "A1": "", "A2": "5 02021400 c0\n6 02021400 c0\n",   # XGXS0_CTRL_REG after power-on (PWRDWN, TSCCLK_EN)
     "B6a": "", "B6b": "", "B6c": "", "B6d": "", "B6e": "", "B6f": "", "B6g": "", "B6h": "",
+    "B6i": "", "B6j": "", "B6k": "", "B6l": "", "B6m": "", "B6n": "",
 }
 
 
@@ -43,7 +44,7 @@ def seed_lines(ops, ph, p):
 def main() -> int:
     args = [a for a in sys.argv[1:] if a != "--full"]
     full = "--full" in sys.argv
-    phases = (args[0] if args else "A1,A2,A3,A4,A5,A7,A8,A9,A10,A11,B1,B2,B3,B4,B5,B6a,B6b,B6c,B6d,B6e,B6f,B6g,B6h").split(",")
+    phases = (args[0] if args else "A1,A2,A3,A4,A5,A7,A8,A9,A10,A11,B1,B2,B3,B4,B5,B6a,B6b,B6c,B6d,B6e,B6f,B6g,B6h,B6i,B6j,B6k,B6l,B6m,B6n").split(",")
     io.BUILD.mkdir(parents=True, exist_ok=True)
     ops = io.load_stock()
     ph, _ids = io.assign_phases(ops, io.Namer())

@@ -742,21 +742,28 @@ int bcm_hr2_port_tpid(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
 	return s.bad;
 }
 
+static void stg_entry(const struct bcm_hr2_cfg *cfg, u32 *w)
+{
+	u32 port;
+
+	wclr(w);
+	for (port = 0; port < NUM_PORT; port++)
+		if (cfg->hg_pbmp & BIT(port))
+			fset(w, HR2_MEM_STG_TAB_SP_TREE_PORT0_BP + 2 * port, HR2_MEM_STG_TAB_SP_TREE_PORT0_LEN, SDK_STP_FORWARD);
+}
+
 /* B3: default VLAN, default STG, MAC limit, age timer (bcm_esw_stg_init, bcm_esw_vlan_init, init.c:919-935). Trunk tables stay zero. */
 int bcm_hr2_vlan_stg(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
 {
 	struct sdk s = { u };
-	u32 pbm = pbmp_all(cfg), port, stg, w[MAX_ENTRY_WORDS];
+	u32 pbm = pbmp_all(cfg), stg, w[MAX_ENTRY_WORDS];
 
 	wclr(w);
 	mput(&s, BLK_IPIPE, MEM_BASE(ING_1588_INGRESS_CTRL), w, MEM_WORDS(ING_1588_INGRESS_CTRL));	/* stock value, source not located */
 	wreg(&s, BLK_IPIPE, HR2_L2_AGE_TIMER_OFFS, 0);		/* aging off until the application sets it */
 	wreg(&s, BLK_IPIPE, HR2_SYS_MAC_LIMIT_CONTROL_OFFS, FIELD_PREP(HR2_SYS_MAC_LIMIT_CONTROL_SYS_LIMIT_MASK, SDK_SYS_MAC_LIMIT));
 	for (stg = 0; stg <= SDK_STG_DEFAULT; stg++) {		/* STG 0 and 1: HiGig ports forwarding, the rest disabled (stock) */
-		wclr(w);
-		for (port = 0; port < NUM_PORT; port++)
-			if (cfg->hg_pbmp & BIT(port))
-				fset(w, HR2_MEM_STG_TAB_SP_TREE_PORT0_BP + 2 * port, HR2_MEM_STG_TAB_SP_TREE_PORT0_LEN, SDK_STP_FORWARD);
+		stg_entry(cfg, w);
 		mput(&s, BLK_IPIPE, MEM_BASE(STG_TAB) + stg, w, MEM_WORDS(STG_TAB));
 		mput(&s, BLK_EPIPE, MEM_BASE(EGR_VLAN_STG) + stg, w, MEM_WORDS(EGR_VLAN_STG));
 	}
@@ -795,7 +802,22 @@ static const struct { u8 key, mask, cos; } cpu_cos_map[] = {	/* CPU_COS_MAP[119.
 static const u32 rdbgc_select[] = { 0x0400a911, 0x1000, 0x4000 };		/* stock values, source not located */
 static const u32 tdbgc_select[] = { 0x50, 0xa0, 0x40, 0x16c00, 0x11, 0x88 };
 
-static void clear_counters(struct sdk *s, const struct bcm_hr2_cfg *cfg, u32 port)
+/* First clear pass of a HiGig port: cos 0 of EGR_PERQ_XMT_COUNTERS holds stock's two images (zero entries = pipe reset, not written). */
+#define SDK_PERQ_HG_BYTES	76	/* stock value, source not located */
+
+static void perq_hg_first(struct sdk *s, u32 port)
+{
+	u32 w[MAX_ENTRY_WORDS];
+
+	wclr(w);
+	FSET(w, EGR_PERQ_XMT_COUNTERS, BYTE_COUNTER, SDK_PERQ_HG_BYTES);
+	mput(s, BLK_EPIPE, MEM_BASE(EGR_PERQ_XMT_COUNTERS) + port * HU2_MMU_NUM_COS, w, MEM_WORDS(EGR_PERQ_XMT_COUNTERS));
+	wclr(w);
+	FSET(w, EGR_PERQ_XMT_COUNTERS, EVEN_PARITY, 1);
+	mput(s, BLK_EPIPE, MEM_BASE(EGR_PERQ_XMT_COUNTERS) + port * HU2_MMU_NUM_COS, w, MEM_WORDS(EGR_PERQ_XMT_COUNTERS));
+}
+
+static void clear_counters(struct sdk *s, const struct bcm_hr2_cfg *cfg, u32 port, bool hg_first)
 {
 	const struct bcm_hr2_gport *ge = NULL;
 	u32 k;
@@ -812,6 +834,8 @@ static void clear_counters(struct sdk *s, const struct bcm_hr2_cfg *cfg, u32 por
 	if (ge && blk_on(cfg, ge->blk))			/* GE MAC counters, lane address */
 		for (k = 0; k < BCM_HR2_CTR_GPORT_N; k++)
 			wreg(s, ge->blk, HR2_GRFCS_OFFS + (k << 8) + ge->lane, 0);
+	if (hg_first)
+		perq_hg_first(s, port);
 	for (k = 0; k < HR2_EGRDROPPKTCOUNT_COS_NUMELS; k++)
 		wreg(s, BLK_MMU, HR2_EGRDROPPKTCOUNT_COS_OFFS + (k << 8) + port, 0);
 	wreg(s, BLK_MMU, HR2_CNGDROPCOUNT1_OFFS + port, 0);
@@ -849,7 +873,7 @@ int bcm_hr2_stat_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
 			wreg(&s, cfg->ge[i].blk, HR2_GPORT_CNTMAXSIZE_OFFS, SDK_CNT_MAX_SIZE);
 	for (port = 0; port < NUM_PORT; port++)
 		if (pbm & BIT(port))
-			clear_counters(&s, cfg, port);
+			clear_counters(&s, cfg, port, false);
 	/* Rewrite of every PORT_TAB entry (ports 1.. then the CPU), IPORT_TABLE[0] and STG 1 unchanged; SDK function not located. */
 	for (i = 1; i <= NUM_PORT; i++) {
 		port = i % NUM_PORT;
@@ -1724,9 +1748,254 @@ int bcm_hr2_stat_clear_ports(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *
 
 	for (port = 1; port < NUM_PORT; port++)
 		if ((pbm & BIT(port)) && !(cfg->hg_pbmp & BIT(port)))
-			clear_counters(&s, cfg, port);
+			clear_counters(&s, cfg, port, false);
 	for (port = 1; port < NUM_PORT; port++)
 		if (pbm & cfg->hg_pbmp & BIT(port))
-			clear_counters(&s, cfg, port);
+			clear_counters(&s, cfg, port, false);
+	return s.bad;
+}
+
+/* ---- B6i..B6n: HiGig opcode map, mirror, L3 defaults, OAM, HiGig port up ---- */
+
+#define SDK_CPU_HG_BITMAP	0x10	/* ICONTROL_OPCODE_BITMAP: CPU bit in HiGig format; soc_xgs3_port_to_higig_bitmap not fetched, stock value */
+
+static void rmw_chg(struct sdk *s, u32 blk, u32 addr, u32 clr, u32 set)
+{
+	u32 old = rreg(s, blk, addr), val = (old & ~clr) | set;
+
+	if (val != old)
+		wreg(s, blk, addr, val);
+}
+
+/* B6i: HiGig port to-higig setup (bcm_esw_portctrl.c:7170-7200): CPU in the opcode bitmap, then bcm_esw_port_stp_set FORWARD in STG 1. */
+int bcm_hr2_hg_opcode(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+	u32 port, w[MAX_ENTRY_WORDS];
+	bool stp_done = false;
+
+	for (port = 1; port < NUM_PORT; port++) {
+		if (!(cfg->hg_pbmp & BIT(port)))
+			continue;
+		wreg(&s, BLK_IPIPE, PORT_REG(ICONTROL_OPCODE_BITMAP, port),
+		     FIELD_PREP(HR2_ICONTROL_OPCODE_BITMAP_BITMAP_MASK, SDK_CPU_HG_BITMAP));
+		if (!stp_done) {		/* stock rewrites STG 1 once, after the first HiGig port */
+			stg_entry(cfg, w);
+			mput(&s, BLK_IPIPE, MEM_BASE(STG_TAB) + SDK_STG_DEFAULT, w, MEM_WORDS(STG_TAB));
+			mput(&s, BLK_EPIPE, MEM_BASE(EGR_VLAN_STG) + SDK_STG_DEFAULT, w, MEM_WORDS(EGR_VLAN_STG));
+			stp_done = true;
+		}
+	}
+	return s.bad;
+}
+
+/*
+ * B6j: bcm_esw_mirror_init -> _bcm_esw_mirror_hw_clear (bcm_esw_mirror.c:19310-19580), per port of PBMP_ALL: M_ENABLE = ST port
+ * (_bcm_xgs3_mirror_enable_set :18114), ingress mirror off (PORT_TAB rewrite, CPU copy to IPORT_TABLE), egress MTP 0 bitmap 0
+ * (_bcm_xgs3_mirror_egr_dest_set :18462, CPU also IEMIRROR_CONTROL), RSPAN tag 0; then IMIRROR_BITMAP 0 per port (:19491).
+ */
+int bcm_hr2_mirror_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+	u32 pbm = pbmp_all(cfg), port, w[MAX_ENTRY_WORDS];
+
+	for (port = 0; port < NUM_PORT; port++) {
+		if (!(pbm & BIT(port)))
+			continue;
+		rmw_chg(&s, BLK_IPIPE, PORT_REG(MIRROR_CONTROL, port), HR2_MIRROR_CONTROL_M_ENABLE_MASK,
+			FIELD_PREP(HR2_MIRROR_CONTROL_M_ENABLE_MASK, !!(cfg->hg_pbmp & BIT(port))));
+		if (!port)
+			rmw_chg(&s, BLK_IPIPE, PORT_REG(IMIRROR_CONTROL, port), HR2_IMIRROR_CONTROL_M_ENABLE_MASK, 0);
+		mget(&s, BLK_IPIPE, MEM_BASE(PORT_TAB) + port, w, MEM_WORDS(PORT_TAB));
+		mput(&s, BLK_IPIPE, MEM_BASE(PORT_TAB) + port, w, MEM_WORDS(PORT_TAB));
+		if (!port) {
+			FSET(w, PORT_TAB, PORT_TYPE, 1);
+			mput(&s, BLK_IPIPE, MEM_BASE(IPORT_TABLE), w, MEM_WORDS(IPORT_TABLE));
+		}
+		wreg(&s, BLK_IPIPE, PORT_REG(EMIRROR_CONTROL_64, port),
+		     rreg(&s, BLK_IPIPE, PORT_REG(EMIRROR_CONTROL_64, port)) & ~HR2_EMIRROR_CONTROL_64_BITMAP_MASK);
+		if (!port)
+			wreg(&s, BLK_IPIPE, PORT_REG(IEMIRROR_CONTROL_64, port),
+			     rreg(&s, BLK_IPIPE, PORT_REG(IEMIRROR_CONTROL_64, port)) & ~HR2_IEMIRROR_CONTROL_64_BITMAP_MASK);
+		wreg(&s, BLK_EPIPE, PORT_REG(EGR_RSPAN_VLAN_TAG, port), 0);
+	}
+	for (port = 0; port < NUM_PORT; port++)
+		if (pbm & BIT(port))
+			wreg(&s, BLK_IPIPE, PORT_REG(IMIRROR_BITMAP, port), 0);
+	return s.bad;
+}
+
+/* Next-hop 0 = black hole, 1 = trap to CPU, EGR_L3_INTF[last] = its L2-only interface (BCM_XGS3_L3_*_IDX macros not fetched, stock values). */
+#define SDK_L3_BLACK_HOLE_NH	0
+#define SDK_L3_L2CPU_NH		1
+#define SDK_L3_L2CPU_INTF	HR2_MEM_EGR_L3_INTF_INDEX_MAX
+#define SDK_MAC_BCAST		0xffffffffffffULL
+
+/*
+ * B6k: bcm_xgs3_l3_tables_init (bcm_esw_firebolt_l3.c:7403): route table flush (soc_mem_clear PIO path writes the null entry:
+ * MASK all ones), _bcm_xgs3_l3_black_hole_nh_setup (:6675), _bcm_xgs3_l3_l2cpu_nh_setup (:6734): next hop + L2-only interface
+ * (L3_MTU_VALUES of the interface = max, hurricane/l3.c:59-87). Stock order: route flush, next hops, interface, MTU.
+ */
+int bcm_hr2_l3_defaults(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+	u32 w[MAX_ENTRY_WORDS], i;
+
+	wclr(w);
+	fset(w, HR2_MEM_L3_DEFIP_MASK_BP, 64, ~0ULL);
+	fset(w, HR2_MEM_L3_DEFIP_MASK_BP + 64, HR2_MEM_L3_DEFIP_MASK_LEN - 64, ~0ULL);
+	for (i = 0; i < HU2_L3_DEFIP_ENTRIES; i++)
+		mput(&s, BLK_IPIPE, MEM_BASE(L3_DEFIP) + i, w, MEM_WORDS(L3_DEFIP));
+	wclr(w);					/* black hole: drop, interface 0 */
+	FSET(w, ING_L3_NEXT_HOP, DROP, 1);
+	mput(&s, BLK_IPIPE, MEM_BASE(ING_L3_NEXT_HOP) + SDK_L3_BLACK_HOLE_NH, w, MEM_WORDS(ING_L3_NEXT_HOP));
+	wclr(w);
+	mput(&s, BLK_EPIPE, MEM_BASE(EGR_L3_NEXT_HOP) + SDK_L3_BLACK_HOLE_NH, w, MEM_WORDS(EGR_L3_NEXT_HOP));
+	wclr(w);
+	mput(&s, BLK_IPIPE, MEM_BASE(INITIAL_ING_L3_NEXT_HOP) + SDK_L3_BLACK_HOLE_NH, w, MEM_WORDS(INITIAL_ING_L3_NEXT_HOP));
+	wclr(w);					/* L2-to-CPU: MAC all ones, module 0, CPU port 0, L2-only interface */
+	FSET(w, ING_L3_NEXT_HOP, INTF_NUM, SDK_L3_L2CPU_INTF);
+	mput(&s, BLK_IPIPE, MEM_BASE(ING_L3_NEXT_HOP) + SDK_L3_L2CPU_NH, w, MEM_WORDS(ING_L3_NEXT_HOP));
+	wclr(w);
+	FSET(w, EGR_L3_NEXT_HOP, MAC_ADDRESS, SDK_MAC_BCAST);
+	FSET(w, EGR_L3_NEXT_HOP, INTF_NUM, SDK_L3_L2CPU_INTF);
+	mput(&s, BLK_EPIPE, MEM_BASE(EGR_L3_NEXT_HOP) + SDK_L3_L2CPU_NH, w, MEM_WORDS(EGR_L3_NEXT_HOP));
+	wclr(w);
+	mput(&s, BLK_IPIPE, MEM_BASE(INITIAL_ING_L3_NEXT_HOP) + SDK_L3_L2CPU_NH, w, MEM_WORDS(INITIAL_ING_L3_NEXT_HOP));
+	wclr(w);
+	FSET(w, EGR_L3_INTF, MAC_ADDRESS, SDK_MAC_BCAST);
+	FSET(w, EGR_L3_INTF, L2_SWITCH, 1);
+	mput(&s, BLK_EPIPE, MEM_BASE(EGR_L3_INTF) + SDK_L3_L2CPU_INTF, w, MEM_WORDS(EGR_L3_INTF));
+	wclr(w);
+	FSET(w, L3_MTU_VALUES, MTU_SIZE, GENMASK(HR2_MEM_L3_MTU_VALUES_MTU_SIZE_LEN - 1, 0));
+	mput(&s, BLK_IPIPE, MEM_BASE(L3_MTU_VALUES) + SDK_L3_L2CPU_INTF, w, MEM_WORDS(L3_MTU_VALUES));
+	return s.bad;
+}
+
+/* PORT_TAB field set on the CPU port: IPORT_TABLE first, then PORT_TAB (_bcm_esw_port_tab_multi_set cpu_tabs, port.c:7566). */
+static void cpu_tab_field(struct sdk *s, unsigned int bp, unsigned int len, u32 val)
+{
+	u32 w[MAX_ENTRY_WORDS];
+
+	mget(s, BLK_IPIPE, MEM_BASE(IPORT_TABLE), w, MEM_WORDS(IPORT_TABLE));
+	fset(w, bp, len, val);
+	mput(s, BLK_IPIPE, MEM_BASE(IPORT_TABLE), w, MEM_WORDS(IPORT_TABLE));
+	mget(s, BLK_IPIPE, MEM_BASE(PORT_TAB), w, MEM_WORDS(PORT_TAB));
+	fset(w, bp, len, val);
+	mput(s, BLK_IPIPE, MEM_BASE(PORT_TAB), w, MEM_WORDS(PORT_TAB));
+}
+
+#define OAM_INTR_MASK	(HR2_IP1_INTR_ENABLE_SOME_RDI_DEFECT_INTR_MASK | HR2_IP1_INTR_ENABLE_SOME_RMEP_CCM_DEFECT_INTR_MASK | \
+			 HR2_IP1_INTR_ENABLE_ERROR_CCM_DEFECT_INTR_MASK | HR2_IP1_INTR_ENABLE_ANY_RMEP_TLV_PORT_DOWN_INTR_MASK | \
+			 HR2_IP1_INTR_ENABLE_ANY_RMEP_TLV_PORT_UP_INTR_MASK | HR2_IP1_INTR_ENABLE_ANY_RMEP_TLV_INTERFACE_DOWN_INTR_MASK | \
+			 HR2_IP1_INTR_ENABLE_ANY_RMEP_TLV_INTERFACE_UP_INTR_MASK | HR2_IP1_INTR_ENABLE_XCON_CCM_DEFECT_INTR_MASK)
+
+/*
+ * B6l: bcm_en_oam_init (bcm_esw_enduro_oam.c:1927, the Enduro/HR2 OAM module): soc_hurricane2_oam_handler_register (hurricane2.c:4586,
+ * IP1_INTR_ENABLE OAM bits), bcmPortControlOAMEnable on PBMP_ALL (CPU: IPORT_TABLE then PORT_TAB), timer/CCM transmit/LMEP
+ * registers (:2200-2247, HR2 register names), FilterIngress on the CPU port (:2275). LMEP_COMMON_1 does not exist on HR2.
+ */
+int bcm_hr2_oam_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+	u32 pbm = pbmp_all(cfg), port;
+
+	wreg(&s, BLK_IPIPE, HR2_IP1_INTR_ENABLE_OFFS, rreg(&s, BLK_IPIPE, HR2_IP1_INTR_ENABLE_OFFS) | OAM_INTR_MASK);
+	cpu_tab_field(&s, HR2_MEM_PORT_TAB_OAM_ENABLE_BP, HR2_MEM_PORT_TAB_OAM_ENABLE_LEN, 1);
+	for (port = 1; port < NUM_PORT; port++)
+		if (pbm & BIT(port)) {
+			u32 w[MAX_ENTRY_WORDS];
+
+			mget(&s, BLK_IPIPE, MEM_BASE(PORT_TAB) + port, w, MEM_WORDS(PORT_TAB));
+			FSET(w, PORT_TAB, OAM_ENABLE, 1);
+			mput(&s, BLK_IPIPE, MEM_BASE(PORT_TAB) + port, w, MEM_WORDS(PORT_TAB));
+		}
+	wreg(&s, BLK_IPIPE, HR2_IARB_OAM_REFRESH_CONTROL_OFFS, HR2_IARB_OAM_REFRESH_CONTROL_REFRESH_ENABLE_MASK | HR2_IARB_OAM_REFRESH_CONTROL_CLK_GRAN_MASK);
+	wreg(&s, BLK_IPIPE, HR2_OAM_TX_CONTROL_OFFS, HR2_OAM_TX_CONTROL_TX_ENABLE_MASK | HR2_OAM_TX_CONTROL_CMIC_BUF_ENABLE_MASK);
+	wreg(&s, BLK_IPIPE, HR2_LMEP_COMMON_OFFS, HR2_LMEP_COMMON_L3_MASK);
+	cpu_tab_field(&s, HR2_MEM_PORT_TAB_FILTER_ENABLE_BP, HR2_MEM_PORT_TAB_FILTER_ENABLE_LEN, 1);
+	return s.bad;
+}
+
+#define SDK_PPA_POLL_US		10
+#define SDK_PPA_LIMIT_US	150	/* PPA walk of L2_ENTRY (16384 entries) at 1 per core clock (135 MHz) = 121 us, x1.25; stock sees COMPLETE within 4 reads */
+#define SDK_REPL_EXCL		(HR2_PER_PORT_REPL_CONTROL_EXCL_STATIC_MASK | HR2_PER_PORT_REPL_CONTROL_EXCL_PENDING_MASK)	/* stock value */
+
+/*
+ * Delete the L2 entries of a port (soc_l2x_port_age, soc_esw_l2x.c:1379 inside soc_l2x_freeze/thaw): learning off on every non-HiGig
+ * port (_soc_l2x_frozen_cml_save TRX path :1722: CML flags & 3), replace/age control, START, wait COMPLETE, learning restored.
+ */
+static void l2_flush_port(struct sdk *s, const struct bcm_hr2_cfg *cfg, u32 port)
+{
+	u32 pbm = pbmp_all(cfg) & ~1U & ~cfg->hg_pbmp, p, w[MAX_ENTRY_WORDS], age, us;
+	u8 cml[NUM_PORT], mov[NUM_PORT];
+
+	for (p = 1; p < NUM_PORT; p++) {
+		if (!(pbm & BIT(p)))
+			continue;
+		mget(s, BLK_IPIPE, MEM_BASE(PORT_TAB) + p, w, MEM_WORDS(PORT_TAB));
+		cml[p] = fget(w, HR2_MEM_PORT_TAB_CML_FLAGS_NEW_BP, HR2_MEM_PORT_TAB_CML_FLAGS_NEW_LEN);
+		mov[p] = fget(w, HR2_MEM_PORT_TAB_CML_FLAGS_MOVE_BP, HR2_MEM_PORT_TAB_CML_FLAGS_MOVE_LEN);
+		FSET(w, PORT_TAB, CML_FLAGS_NEW, cml[p] & 3);
+		FSET(w, PORT_TAB, CML_FLAGS_MOVE, mov[p] & 3);
+		mput(s, BLK_IPIPE, MEM_BASE(PORT_TAB) + p, w, MEM_WORDS(PORT_TAB));
+	}
+	wreg(s, BLK_IPIPE, HR2_PER_PORT_REPL_CONTROL_OFFS, SDK_REPL_EXCL);
+	age = FIELD_PREP(HR2_PER_PORT_AGE_CONTROL_PORT_NUM_MASK, port);
+	wreg(s, BLK_IPIPE, HR2_PER_PORT_AGE_CONTROL_OFFS, age);
+	wreg(s, BLK_IPIPE, HR2_PER_PORT_AGE_CONTROL_OFFS, age | HR2_PER_PORT_AGE_CONTROL_START_MASK);
+	for (us = 0; !(rreg(s, BLK_IPIPE, HR2_PER_PORT_AGE_CONTROL_OFFS) & HR2_PER_PORT_AGE_CONTROL_COMPLETE_MASK); us += SDK_PPA_POLL_US) {
+		if (us >= SDK_PPA_LIMIT_US) {
+			pr_err("bcm-cmic: port %u L2 flush: no COMPLETE after %u us\n", port, us);
+			s->bad++;
+			break;
+		}
+		udelay(SDK_PPA_POLL_US);
+	}
+	for (p = 1; p < NUM_PORT; p++) {
+		if (!(pbm & BIT(p)))
+			continue;
+		mget(s, BLK_IPIPE, MEM_BASE(PORT_TAB) + p, w, MEM_WORDS(PORT_TAB));
+		FSET(w, PORT_TAB, CML_FLAGS_NEW, cml[p]);
+		FSET(w, PORT_TAB, CML_FLAGS_MOVE, mov[p]);
+		mput(s, BLK_IPIPE, MEM_BASE(PORT_TAB) + p, w, MEM_WORDS(PORT_TAB));
+	}
+}
+
+/*
+ * B6m: link-up of each HiGig port (bcm_esw_port_enable_set path): egress credit reset (soc_port_credit_reset, macutil.c:3277), flush of
+ * the port's L2 entries, egress drain, first statistics clear. XLPORT/XLMAC and EPC_LINK writes stay in the dropped-write list.
+ */
+int bcm_hr2_hg_port_up(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+	u32 port;
+	int phys;
+
+	for (port = 1; port < NUM_PORT; port++) {
+		if (!(cfg->hg_pbmp & BIT(port)))
+			continue;
+		phys = l2p(cfg, port);
+		if (phys >= 0)
+			xl_credit_reset(&s, phys);
+		l2_flush_port(&s, cfg, port);
+		egress_drain(&s, port);
+		clear_counters(&s, cfg, port, true);
+	}
+	return s.bad;
+}
+
+/* B6n: HiGig2 encapsulation of the stack port (bcm_esw_port_encap_set, port.c:23060): PORT_TAB and EGR_PORT HIGIG2. Stock: first HiGig port only. */
+int bcm_hr2_hg2_mode(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+	u32 port;
+
+	for (port = 1; port < NUM_PORT; port++)
+		if (cfg->hg_pbmp & BIT(port)) {
+			PORT_TAB_SET(&s, port, HIGIG2, 1);
+			RMW_F(&s, BLK_EPIPE, EGR_PORT, PORT_REG(EGR_PORT, port), HIGIG2, 1);
+			break;
+		}
 	return s.bad;
 }

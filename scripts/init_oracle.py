@@ -52,6 +52,12 @@ SUBPHASES = [
     ("B6e", "B6", 19695, 19747, ("PORT_TAB", "EGR_PORT", "EFP_METER_CONTROL", "AUX_ARB_CONTROL_2")),   # _bcm_field_hu_init tail
     ("B6f", "B6", 19858, 19975, ("PORT_TAB",)),
     ("B6g", "B6", 23016, 24452, None),
+    ("B6i", "B6", 19500, 19503, None),            # HiGig opcode bitmap + STG 1 (portctrl to-higig)
+    ("B6j", "B6", 19749, 19826, None),            # bcm_esw_mirror_init hw clear
+    ("B6k", "B6", 19827, 19858, None),            # L3 tables init: route flush, black hole / CPU next hop
+    ("B6l", "B6", 20976, 21017, None),            # bcm_en_oam_init
+    ("B6m", "B6", 21018, 21395, None),            # HiGig port link-up: credit reset, L2 flush, drain, first counter clear
+    ("B6n", "B6", 52594, 52595, None),            # HiGig2 encapsulation of the stack port
     ("B6h", "B6", 21396, 22830, _counter_op),     # counter clear: Ethernet ports, then both HiGig ports                                                                # MMU limits by port class                                                       # L3 / IPMC port enables                                                  # bcm_esw_ipmc_egress_port_init
 ]
 LOG = ROOT / "tmp/logs/init_oracle.log"

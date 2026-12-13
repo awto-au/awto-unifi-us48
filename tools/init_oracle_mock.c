@@ -27,8 +27,9 @@ static struct slot *rstdef;	/* regdb reset values of never-written registers */
 static struct { u32 blk, addr, mask; } ready[64] = {
 	{ 10, 0x02000300, 1u << 18 },	/* ING_HW_RESET_CONTROL_2 DONE */
 	{ 11, 0x02000100, 1u << 18 },	/* EGR_HW_RESET_CONTROL_1 DONE */
+	{ 10, 0x02000500, 1u << 29 },	/* PER_PORT_AGE_CONTROL COMPLETE */
 };
-static int nready = 2;
+static int nready = 3;
 static FILE *rec;
 static unsigned long long delay_us;
 static u32 mmio[1 << 16];	/* CMIC window, word index = off / 4 */

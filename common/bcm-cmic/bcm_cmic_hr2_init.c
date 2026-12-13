@@ -38,7 +38,8 @@ static void init_delay(u32 h)
 }
 
 enum { HOOK_A5, HOOK_A7, HOOK_A8, HOOK_A9, HOOK_A10, HOOK_A11, HOOK_B1, HOOK_B2, HOOK_B3, HOOK_B4, HOOK_B5,
-       HOOK_A4, HOOK_B6A, HOOK_B6B, HOOK_B6C, HOOK_B6D, HOOK_B6E, HOOK_B6F, HOOK_B6G, HOOK_B6H, HOOK_A3, HOOK_A2, HOOK_A1 };	/* index in the marker = gen_bcm_hr2_init.py HOOKS */
+       HOOK_A4, HOOK_B6A, HOOK_B6B, HOOK_B6C, HOOK_B6D, HOOK_B6E, HOOK_B6F, HOOK_B6G, HOOK_B6H, HOOK_A3, HOOK_A2, HOOK_A1,
+       HOOK_B6I, HOOK_B6J, HOOK_B6K, HOOK_B6L, HOOK_B6M, HOOK_B6N };	/* index in the marker = gen_bcm_hr2_init.py HOOKS */
 static int (*const hr2_hooks[])(struct bcm_cmic_unit *, const struct bcm_hr2_cfg *) = {
 	[HOOK_A5] = bcm_hr2_port_maps,
 	[HOOK_A7] = bcm_hr2_core_misc,
@@ -63,6 +64,12 @@ static int (*const hr2_hooks[])(struct bcm_cmic_unit *, const struct bcm_hr2_cfg
 	[HOOK_A3] = bcm_hr2_pipe_reset,
 	[HOOK_A2] = bcm_hr2_tsc_reset,
 	[HOOK_A1] = bcm_hr2_top_reset,
+	[HOOK_B6I] = bcm_hr2_hg_opcode,
+	[HOOK_B6J] = bcm_hr2_mirror_init,
+	[HOOK_B6K] = bcm_hr2_l3_defaults,
+	[HOOK_B6L] = bcm_hr2_oam_init,
+	[HOOK_B6M] = bcm_hr2_hg_port_up,
+	[HOOK_B6N] = bcm_hr2_hg2_mode,
 };
 
 /* Runs hook h; returns failed ops, adds the ops issued to *n. */
