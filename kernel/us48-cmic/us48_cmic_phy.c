@@ -345,7 +345,7 @@ static void us48_pse_get(struct us48_port *p, struct phy_device *ph)
 	psec = of_pse_control_get(to_of_node(fw), ph);
 	fwnode_handle_put(fw);
 	if (IS_ERR(psec)) {
-		netdev_info(p->ndev, "no PSE control yet (%pe): bcm59111 not loaded? retried at the next open\n", psec);
+		netdev_dbg(p->ndev, "no PSE control yet (%pe): retried by pse_rescan / the next open\n", psec);
 		return;
 	}
 	ph->psec = psec;
