@@ -8,12 +8,20 @@
  * Shared by awto-uboot and the Linux module; verified offline by scripts/init_oracle.py.
  */
 #include <linux/bitfield.h>
-#include <linux/bits.h>
 #include <linux/delay.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>
-#include <linux/ktime.h>
 #include <linux/printk.h>
+#ifdef __UBOOT__
+#include <linux/bitops.h>
+#include <time.h>
+typedef unsigned long ktime_t;		/* elapsed time on a poll expiry: U-Boot's microsecond timer */
+#define ktime_get()		timer_get_us()
+#define ktime_us_delta(a, b)	((long long)((a) - (b)))
+#else
+#include <linux/bits.h>
+#include <linux/ktime.h>
+#endif
 #include "bcm_cmic.h"
 #include "bcm_cmic_hr2_sdk_data.h"
 

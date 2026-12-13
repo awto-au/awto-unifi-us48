@@ -2,7 +2,11 @@
 #ifndef BCM_CMIC_HR2_SDK_DATA_H
 #define BCM_CMIC_HR2_SDK_DATA_H
 
+#ifdef __UBOOT__
+#include <linux/bitops.h>
+#else
 #include <linux/bits.h>
+#endif
 
 #define HR2_HOLCOSPKTSETLIMIT_OFFS 0x800  /* port MMU idx 0x58af */
 #define HR2_HOLCOSPKTSETLIMIT_NUMELS 8

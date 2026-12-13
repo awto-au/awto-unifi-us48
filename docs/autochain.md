@@ -75,7 +75,7 @@ Decision: Dan, 2026-11-15. Replaces the kernel1-head plan. Stock stays intact in
 
 - Written from awto-uboot: TFTP (ge1) -> RAM, `sf erase 0xc0000 0x10000`, `sf write`, read-back crc32 `ee76b962` = host image. Live env before the write = backup `mtd1` (crc32 `893a81cd`).
 - awto-uboot `sf` window (patch 0004): kernel0 `0xe0000..0xfe0000` and exactly `0xc0000` + `0x10000` (env). Nothing else.
-- Image in the slot: `tmp/uboot/us48-uboot-chain.bin`, 845048 B incl. header, crc32 `87ab6737`. Env built with `--size 845048 --hz 50000000`; rebuild the env whenever the image size changes.
+- Image in the slot (2026-12-13, main d9ee3a6 + SDK-init U-Boot includes): `tmp/uboot/us48-uboot-chain.bin`, 652408 B incl. header, crc32 `50d0780a`; written with `scripts/u2_flash_uboot.py` after a RAM chain test (`u2_run.py ... bootm @window`). The live env reads 0xf0000 B, so any image up to 983040 B needs no env rewrite.
 - Diff vs backup: `bootcmd`, `bootdelay` only (9 other vars unchanged).
 - Written env image only: `scripts/autochain_env.py` output (this doc); no other env content (Dan 2026-11-15).
 - Recovery from the awto-uboot prompt: `tftpboot 0x01000000 us48-env-restore.bin` (backup `mtd1`, `autochain_env.py --restore`), `sf erase 0xc0000 0x10000`, `sf write 0x01000000 0xc0000 0x10000`.
