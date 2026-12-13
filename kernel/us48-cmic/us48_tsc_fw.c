@@ -37,7 +37,6 @@
 #define PLL_LOCK_MS		52	/* per sequencer run: measured lock x 1.25, expiry restarts the run (#235) */
 #define PLL_TRIES		3	/* sequencer runs per PLL lock: first + 2 restarts (#235) */
 #define TSC_SETUP_START_SEQ	BIT(7)
-#define TSC_PLLSTAT_DONE	BIT(15)
 /* Stage 0 resets the analog of our two lanes; OM resets the primary lane only (I: lanes 0 and 2 share one load). */
 #define STAGE0_LANE_MASK	0x5
 #define NLANES			4
@@ -140,7 +139,7 @@ static int tsc_poll(struct us48_cmic *u, u16 reg, u16 mask, bool set, unsigned i
 
 /*
  * PLL calibration sometimes ends without PLLSEQPASS (ANAPLL_STATUS e200/6200/4000, #235): restart the sequencer
- * (OM speed_set order: START_SEQUENCER 0, 1 ms, 1) and poll again. A run that reports DONE without PASS ends early.
+ * (OM speed_set order: START_SEQUENCER 0, 1 ms, 1) and poll again. No early exit on PLLSEQDONE: a200 seen 4 ms into a run.
  */
 static int tsc_pll_lock(struct us48_cmic *u)
 {
@@ -169,8 +168,6 @@ static int tsc_pll_lock(struct us48_cmic *u)
 				dev_info(u->dev, "tsc: PLL locked in %lld us (try %d)\n", ktime_us_delta(ktime_get(), t), try + 1);
 				return 0;
 			}
-			if (v & TSC_PLLSTAT_DONE)
-				break;
 			tsc_delay(1000);
 		}
 	}

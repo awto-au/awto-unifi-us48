@@ -36,7 +36,6 @@
 #define PLL_LOCK_MS		52	/* per sequencer run: measured lock x 1.25, expiry restarts the run (#235) */
 #define PLL_TRIES		3	/* sequencer runs per PLL lock: first + 2 restarts (#235) */
 #define TSC_SETUP_START_SEQ	BIT(7)
-#define TSC_PLLSTAT_DONE	BIT(15)
 #define UC_READY_MS		130
 #define UC_MBOX_US		10000	/* Linux first-run bound, not measured */
 #define RX_LOCK_MS		1000	/* RX adaptation: no OM bound; Linux us48_tsc_rx_restart first-run backstop */
@@ -161,8 +160,6 @@ static int pll_lock(struct bcm_cmic_unit *u)
 				return -EIO;
 			if (v & TSC_PLLSTAT_PASS)
 				return 0;
-			if (v & TSC_PLLSTAT_DONE)
-				break;
 			tsc_delay(1000);
 		}
 	}
