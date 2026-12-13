@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """poe_dts_pses: add `pses` links from the front-port DT nodes to the BCM59111 PIs (#155), from hwdb/board/ports.toml.
 
-Usage: poe_dts_pses.py <dts-file> [--check]
+Usage: poe_dts_pses.py <dts-file> [--int] [--check]
+- --int: also `int-gpios` (cca0 8 on PoE-01, cca0 1 on PoE-07) for the event path (#148).
 - Labels every pse-pi@P of chip PoE-NN as `pse_pi_<front>` (front = 4(NN-1)+P+1).
 - Adds `port@<hex front> { reg; label = "geN"; pses = <&pse_pi_N>; }` for the 48 copper ports: unit 0 into
   /ethernet-switch/ethernet-ports, unit 1 into the aux node `cmic`/ethernet-ports (nodes read by us48_port_node()).
@@ -31,6 +32,20 @@ def label_pis(txt):
             n += 1
         out.append(ln)
     return "\n".join(out), n
+
+
+INT_PINS = {1: 8, 7: 1}  # first chip of card 0 / card 1 -> CCA GPIO of the card's INT line (docs/poe.md 8)
+
+
+def add_int(txt):
+    """int-gpios on PoE-01 and PoE-07 (card 0 / card 1 INT, falling = active low), read by bcm59111 int_poll_ms (#148)."""
+    for chip, pin in INT_PINS.items():
+        if re.search(rf'label = "PoE-{chip:02d}";\n\s*int-gpios', txt):
+            continue
+        txt, n = re.subn(rf'(\n(\s*)label = "PoE-{chip:02d}";\n)', rf'\1\2int-gpios = <&cca0 {pin} GPIO_ACTIVE_LOW>;\n', txt)
+        if n != 1:
+            raise SystemExit(f"label PoE-{chip:02d} not found")
+    return txt
 
 
 def port_nodes(fronts, ind):
@@ -63,6 +78,8 @@ def main():
         new = txt
     new = insert_ports(new, r"\tethernet-switch \{\n\t\tethernet-ports \{\n\t\t\t#address-cells = <1>;\n\t\t\t#size-cells = <0>;\n\n", u0, 3, "unit 0")
     new = insert_ports(new, r"\t\t\tcmic \{\n\t\t\t\tethernet-ports \{\n\t\t\t\t\t#address-cells = <1>;\n\t\t\t\t\t#size-cells = <0>;\n\n", u1, 5, "unit 1")
+    if "--int" in sys.argv:
+        new = add_int(new)
     LOG.parent.mkdir(parents=True, exist_ok=True)
     msg = f"{dts}: {len(u0)} unit-0 + {len(u1)} unit-1 ports, {n} PI labels, {'unchanged' if new == txt else 'changed'}"
     LOG.write_text(msg + "\n")

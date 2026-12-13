@@ -139,6 +139,10 @@ static unsigned int class_total_mw;
 module_param(class_total_mw, uint, 0444);
 MODULE_PARM_DESC(class_total_mw, "read-only: summed class power of the powered ports at the last scan (class_budget)");
 
+static unsigned int int_poll_ms;
+module_param(int_poll_ms, uint, 0444);
+MODULE_PARM_DESC(int_poll_ms, "event path: poll the card's INT pin (DT int-gpios, level) every N ms and read 0x00/0x03/0x07 only when it is low; 0 = off; 100 suggested = a third of the 300 ms disconnect timer (docs/poe-pse.md)");
+
 static unsigned int power_poll_ms = 1000;
 module_param(power_poll_ms, uint, 0444);
 MODULE_PARM_DESC(power_poll_ms, "scan period of the measured-power watcher; 0 = off. One scan of 12 chips is ~240 I2C byte reads");
@@ -178,6 +182,9 @@ struct bcm59111 {
 	u32 cls_mw[NPORT];		/* class_budget: reserved class power of a powered port, 0 = not powered */
 	u32 prio[NPORT];		/* class_budget: DT brcm,port-priority, lower = shed last; 0 = front port number */
 	struct delayed_work poll;
+	u32 ev_pg[NPORT];		/* power-good change events seen (0x03 bits 7:4) */
+	u32 ev_disc[NPORT];		/* disconnect events seen (0x07 bits 7:4) */
+	u8 ev_warned;			/* INT status bits already reported as unhandled */
 };
 
 static DEFINE_MUTEX(budget_lock);
@@ -634,6 +641,8 @@ static ssize_t counters_show(struct device *dev, struct device_attribute *a, cha
 	return sysfs_emit(buf, "invalid_signature %u power_denied %u short %u overload %u mps_absent %u\n", v[0], v[1], v[2], v[3], v[4]);
 }
 
+static ssize_t events_show(struct device *dev, struct device_attribute *a, char *buf);
+static SENSOR_DEVICE_ATTR_RO(events, events, 0);
 static SENSOR_DEVICE_ATTR_RW(port1_mode, mode, 0);
 static SENSOR_DEVICE_ATTR_RW(port2_mode, mode, 1);
 static SENSOR_DEVICE_ATTR_RW(port3_mode, mode, 2);
@@ -652,6 +661,7 @@ static SENSOR_DEVICE_ATTR_RO(port3_status, status, 2);
 static SENSOR_DEVICE_ATTR_RO(port4_status, status, 3);
 
 static struct attribute *bcm_attrs[] = {
+	&sensor_dev_attr_events.dev_attr.attr,
 	&sensor_dev_attr_port1_counters.dev_attr.attr, &sensor_dev_attr_port2_counters.dev_attr.attr,
 	&sensor_dev_attr_port3_counters.dev_attr.attr, &sensor_dev_attr_port4_counters.dev_attr.attr,
 	&sensor_dev_attr_port1_mode.dev_attr.attr, &sensor_dev_attr_port2_mode.dev_attr.attr,
@@ -842,6 +852,7 @@ static int bcm_hwd_start(struct bcm59111 *b)
 static struct bcm59111 *chips[12];
 static DEFINE_MUTEX(chips_lock);
 static struct delayed_work watch_work;
+static bool watch_on;		/* watch_work initialised */
 
 static int bcm_chip_no(struct bcm59111 *b);
 static void bcm_probe_failed(void);
@@ -1075,8 +1086,10 @@ static void bcm_watch_remove(void *data)
 		last &= !chips[i];
 	}
 	mutex_unlock(&chips_lock);
-	if (last)
+	if (last) {
 		cancel_delayed_work_sync(&watch_work);
+		watch_on = false;
+	}
 }
 
 static int bcm_watch_add(struct bcm59111 *b)
@@ -1101,6 +1114,7 @@ static int bcm_watch_add(struct bcm59111 *b)
 		return 0;
 	}
 	if (first) {
+		watch_on = true;
 		INIT_DELAYED_WORK(&watch_work, bcm_watch);
 		schedule_delayed_work(&watch_work, msecs_to_jiffies(power_poll_ms));
 	}
@@ -1119,6 +1133,150 @@ static unsigned int bcm_chip_mask(struct bcm59111 *b, unsigned long long ports, 
 		return 0;
 	}
 	return (ports >> (4 * (n - 1))) & 0xf;
+}
+
+/* ---- event path: INT pin level poll, then the stock reads 0x00 -> 0x03 / 0x07 (docs/poe.md 8). 0x05/0x09/0x0B are never read. ---- */
+
+#define REG_INT		0x00
+#define REG_PWR_EVT	0x03	/* clear on read: bits 7:4 power-good change per channel */
+#define REG_DISC_EVT	0x07	/* clear on read: bits 7:4 disconnect per channel */
+#define INT_PWR_GOOD	BIT(1)
+#define INT_DISC	BIT(2)
+#define CARD_CHIPS	6
+#define EVT_IDLE_MAX	10	/* polls with INT low-level but nothing we handle before backing off */
+#define EVT_BACKOFF_MAX_MS 1000
+
+struct bcm_card {
+	struct gpio_desc *gpio;		/* INT, logical 1 = asserted */
+	struct bcm59111 *owner;		/* chip whose node has int-gpios */
+	struct delayed_work work;
+	unsigned int ms, idle, polls, handled;
+};
+static struct bcm_card cards[2];
+static struct bcm59111 *evt_chips[NCHIP_MAX];
+static DEFINE_MUTEX(evt_lock);
+
+/* Caller holds b->pcdev.lock. True = a power-good or disconnect event was read and counted. */
+static bool bcm_event_chip(struct bcm59111 *b)
+{
+	int st = rd(b, REG_INT), ev, id;
+	bool hit = false;
+	u8 other;
+
+	if (st < 0)
+		return false;
+	if (st & INT_PWR_GOOD) {
+		ev = rd(b, REG_PWR_EVT);
+		for (id = 0; ev > 0 && id < NPORT; id++)
+			if (ev & BIT(id + 4)) {
+				b->ev_pg[id]++;
+				hit = true;
+			}
+	}
+	if (st & INT_DISC) {
+		ev = rd(b, REG_DISC_EVT);
+		for (id = 0; ev > 0 && id < NPORT; id++)
+			if (ev & BIT(id + 4)) {
+				b->ev_disc[id]++;
+				hit = true;
+			}
+	}
+	other = st & ~(INT_PWR_GOOD | INT_DISC) & ~b->ev_warned;
+	if (other) {
+		b->ev_warned |= other;
+		dev_warn(&b->client->dev, "INT status 0x%02x: bits 0x%02x are not handled (their event registers are not read)\n", st, other);
+	}
+	return hit;
+}
+
+static void bcm_card_event(struct work_struct *w)
+{
+	struct bcm_card *c = container_of(to_delayed_work(w), struct bcm_card, work);
+	int i, card = c - cards;
+	bool hit = false;
+
+	if (gpiod_get_value_cansleep(c->gpio) > 0) {
+		c->polls++;
+		mutex_lock(&evt_lock);
+		for (i = CARD_CHIPS * card; i < CARD_CHIPS * (card + 1); i++) {
+			struct bcm59111 *b = evt_chips[i];
+
+			if (!b)
+				continue;
+			mutex_lock(&b->pcdev.lock);
+			hit |= bcm_event_chip(b);
+			mutex_unlock(&b->pcdev.lock);
+		}
+		mutex_unlock(&evt_lock);
+		if (hit) {
+			c->handled++;
+			c->idle = 0;
+			c->ms = int_poll_ms;
+			if (watch_on)
+				mod_delayed_work(system_wq, &watch_work, 0);	/* power-good changed: scan now (LEDs, class budget) */
+		} else if (++c->idle >= EVT_IDLE_MAX) {
+			c->ms = min(c->ms * 2, (unsigned int)EVT_BACKOFF_MAX_MS);	/* a source we do not clear holds INT low */
+		}
+	} else {
+		c->idle = 0;
+		c->ms = int_poll_ms;
+	}
+	schedule_delayed_work(&c->work, msecs_to_jiffies(c->ms));
+}
+
+static void bcm_event_remove(void *data)
+{
+	struct bcm59111 *b = data;
+	int chip = bcm_chip_no(b), i;
+
+	mutex_lock(&evt_lock);
+	evt_chips[chip] = NULL;
+	mutex_unlock(&evt_lock);
+	for (i = 0; i < 2; i++)
+		if (cards[i].owner == b) {
+			cancel_delayed_work_sync(&cards[i].work);
+			gpiod_put(cards[i].gpio);
+			cards[i].gpio = NULL;
+			cards[i].owner = NULL;
+		}
+}
+
+static int bcm_event_add(struct bcm59111 *b)
+{
+	struct device *dev = &b->client->dev;
+	int chip = bcm_chip_no(b), card;
+	struct gpio_desc *g;
+
+	if (!int_poll_ms || chip < 0)
+		return 0;
+	card = chip / CARD_CHIPS;
+	mutex_lock(&evt_lock);
+	evt_chips[chip] = b;
+	mutex_unlock(&evt_lock);
+	if (!cards[card].gpio && device_property_present(dev, "int-gpios")) {
+		g = gpiod_get(dev, "int", GPIOD_IN);
+		if (IS_ERR(g)) {
+			dev_warn(dev, "INT pin (int-gpios) not available (%pe): no event path for card %d\n", g, card);
+		} else {
+			cards[card].gpio = g;
+			cards[card].owner = b;
+			cards[card].ms = int_poll_ms;
+			INIT_DELAYED_WORK(&cards[card].work, bcm_card_event);
+			schedule_delayed_work(&cards[card].work, msecs_to_jiffies(int_poll_ms));
+		}
+	}
+	return devm_add_action_or_reset(dev, bcm_event_remove, b);
+}
+
+static ssize_t events_show(struct device *dev, struct device_attribute *a, char *buf)
+{
+	struct bcm59111 *b = dev_get_drvdata(dev);
+	int chip = bcm_chip_no(b);
+	struct bcm_card *c = chip < 0 ? NULL : &cards[chip / CARD_CHIPS];
+
+	return sysfs_emit(buf, "pwr_good %u %u %u %u disconnect %u %u %u %u int_polls %u handled %u\n",
+			  b->ev_pg[0], b->ev_pg[1], b->ev_pg[2], b->ev_pg[3], b->ev_disc[0], b->ev_disc[1], b->ev_disc[2], b->ev_disc[3],
+			  c ? c->polls : 0, c ? c->handled : 0);
 }
 
 /* ---- firmware + bring-up ---- */
@@ -1526,6 +1684,9 @@ static int bcm_pse_init(struct bcm59111 *b)
 			dev_warn(dev, "enable_ports: port %d not enabled: %d\n", port + 1, ret);
 	}
 	ret = bcm_watch_add(b);
+	if (ret)
+		return ret;
+	ret = bcm_event_add(b);
 	if (ret)
 		return ret;
 	if (poll_ms) {

@@ -17,11 +17,14 @@ static void setup(bool fw_running)
 	power_poll_ms = 1000;
 }
 
+static bool int_prop[NCHIPS];	/* DT int-gpios on this chip's node */
 static const unsigned int *dt_prio;	/* brcm,port-priority for the next probe */
 
 static struct bcm59111 *probe_rc(int i, int *rc)
 {
 	make_client(&cl[i], i);
+	if (int_prop[i])
+		cl[i].dev.props[cl[i].dev.nprops++] = (struct prop){ "int-gpios", "x", 0, true };
 	if (dt_prio) {
 		struct prop *pr = &cl[i].dev.props[cl[i].dev.nprops++];
 
@@ -788,6 +791,116 @@ static void class_enable_clears_block(void)
 	CHECK(class_blocked() == 1, "shed again while the budget is still exceeded");
 }
 
+/* ---- event path (#148) ---- */
+
+static void event_setup(void)
+{
+	setup(true);
+	int_poll_ms = 100;
+	int_prop[0] = int_prop[6] = true;	/* first chip of each card carries int-gpios */
+	allow_cor = BIT(0x03) | BIT(0x07);
+}
+
+static unsigned int rds(int chip, int reg) { return mchip[chip].reads[reg]; }
+
+static void event_off_default(void)
+{
+	setup(true);
+	int_prop[0] = true;
+	all_probe();
+	CHECK(!cards[0].gpio && !cards[0].work.work.pending, "no event worker with int_poll_ms = 0");
+	CHECK(gpio_reads == 0 && rds(0, 0x00) == 0 && rds(0, 0x03) == 0 && rds(0, 0x07) == 0, "no event register read");
+}
+
+static void event_power_good(void)
+{
+	struct bcm59111 *b;
+
+	event_setup();
+	all_probe();
+	b = cl[2].dev.drvdata;
+	CHECK(cards[0].gpio && cards[1].gpio && cards[0].work.work.pending && cards[0].work.delay == 100, "workers armed");
+	run_work(&cards[0].work.work);
+	CHECK(rds(2, 0x00) == 0 && rds(2, 0x03) == 0, "idle INT: only the pin is read (no event storm)");
+	chip_event(2, 0x02, 0x03, 1);
+	run_work(&cards[0].work.work);
+	CHECK(b->ev_pg[1] == 1 && b->ev_pg[0] == 0, "power-good event counted for port 2: %u %u", b->ev_pg[1], b->ev_pg[0]);
+	CHECK(rds(2, 0x03) == 1 && rds(1, 0x03) == 0 && rds(2, 0x07) == 0, "only the chip with the event reads 0x03, 0x07 not at all");
+	CHECK(rds(0, 0x00) == 1 && rds(5, 0x00) == 1 && rds(6, 0x00) == 0, "all 6 chips of card 0 read 0x00 once, card 1 untouched");
+	CHECK(!(mchip[2].reg[0x00] & 2), "INT released after the read");
+	run_work(&cards[0].work.work);
+	CHECK(rds(2, 0x00) == 1, "INT high again: no further register read");
+	CHECK(watch_work.work.pending && watch_work.delay == 0, "watcher kicked at once");
+	CHECK(strstr((events_show(&cl[2].dev, &sensor_dev_attr_events.dev_attr, sbuf), sbuf), "pwr_good 0 1 0 0"), "sysfs: %s", sbuf);
+}
+
+static void event_disconnect_and_card1(void)
+{
+	struct bcm59111 *b;
+
+	event_setup();
+	all_probe();
+	b = cl[8].dev.drvdata;
+	chip_event(8, 0x04, 0x07, 3);
+	run_work(&cards[0].work.work);
+	CHECK(b->ev_disc[3] == 0, "card 1 event is not handled by card 0's worker");
+	run_work(&cards[1].work.work);
+	CHECK(b->ev_disc[3] == 1 && rds(8, 0x07) == 1 && rds(8, 0x03) == 0, "disconnect counted, 0x03 untouched");
+	CHECK(rds(6, 0x00) == 1 && rds(11, 0x00) == 1 && rds(0, 0x00) == 0, "only card 1 polled");
+}
+
+static void event_20_cycles(void)
+{
+	struct bcm59111 *b;
+
+	event_setup();
+	all_probe();
+	b = cl[4].dev.drvdata;
+	for (int n = 0; n < 20; n++) {
+		chip_event(4, 0x02, 0x03, 2);
+		run_work(&cards[0].work.work);
+		chip_event(4, 0x04, 0x07, 2);
+		run_work(&cards[0].work.work);
+	}
+	CHECK(b->ev_pg[2] == 20 && b->ev_disc[2] == 20, "no event missed: %u / %u", b->ev_pg[2], b->ev_disc[2]);
+	CHECK(rds(4, 0x03) == 20 && rds(4, 0x07) == 20, "one read per event");
+}
+
+static void event_unhandled_bit(void)
+{
+	event_setup();
+	all_probe();
+	chip_event(1, 0x20, 0, 0);	/* TCUT: its event register 0x09 is never read, INT stays low */
+	unsigned long total_ms = 0;
+
+	for (int n = 0; n < 40; n++) {
+		run_work(&cards[0].work.work);
+		total_ms += cards[0].work.delay;
+	}
+	CHECK(rds(1, 0x09) == 0 && rds(1, 0x05) == 0 && rds(1, 0x0b) == 0, "event registers other than 0x03/0x07 stay unread");
+	CHECK(cards[0].ms == 1000, "poll backs off to %u ms while INT is held by an unhandled source", cards[0].ms);
+	CHECK(total_ms > 20000, "40 polls spread over %lu ms (flat 100 ms would be 4000)", total_ms);
+	CHECK(log_has("bits 0x20 are not handled"), "reported once: %s", logbuf);
+	log_clear();
+	for (int n = 0; n < 3; n++)
+		run_work(&cards[0].work.work);
+	CHECK(!log_has("not handled"), "not reported again");
+	chip_event(1, 0x02, 0x03, 0);
+	run_work(&cards[0].work.work);
+	CHECK(cards[0].ms == 100, "a handled event resets the poll period");
+}
+
+static void event_unbind(void)
+{
+	event_setup();
+	all_probe();
+	unbind(0);
+	CHECK(!cards[0].gpio && !cards[0].work.work.pending, "owner unbind stops the card worker");
+	CHECK(cards[1].gpio && cards[1].work.work.pending, "card 1 untouched");
+	unbind(3);
+	CHECK(!evt_chips[3] && evt_chips[4], "unbound chip leaves the event list");
+}
+
 /* ---- negative control ---- */
 
 static void neg_cor_read(void)
@@ -814,6 +927,9 @@ static const struct { const char *name; void (*fn)(void); } SC[] = {
 	{ "class_off_default", class_off_default }, { "class_48_fit", class_48_fit }, { "class_48_class1", class_48_class1 },
 	{ "class_15th_class4", class_15th_class4 }, { "class_mixed_values", class_mixed_values }, { "class_dt_priority", class_dt_priority },
 	{ "class_card_cap", class_card_cap }, { "class_enable_clears_block", class_enable_clears_block },
+	{ "event_off_default", event_off_default }, { "event_power_good", event_power_good },
+	{ "event_disconnect_and_card1", event_disconnect_and_card1 }, { "event_20_cycles", event_20_cycles },
+	{ "event_unhandled_bit", event_unhandled_bit }, { "event_unbind", event_unbind },
 	{ "neg_cor_read", neg_cor_read },
 };
 

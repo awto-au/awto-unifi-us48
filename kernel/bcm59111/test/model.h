@@ -52,6 +52,9 @@ void chip_set_pd(int chip, int port, int class_nibble, int mw);
 void chip_set_temp_raw(int chip, int raw);
 void chip_overload(int chip, int port);
 void chip_hwd_expire(int chip);
+void chip_event(int chip, int reg00_bit, int evt_reg, int port);
+extern unsigned int allow_cor;	/* bit n: reads of event reg 0x00/0x03/0x07 are allowed (event path scenarios) */
+extern int gpio_reads;
 void log_clear(void);
 bool log_has(const char *s);
 void make_client(struct i2c_client *c, int chip);

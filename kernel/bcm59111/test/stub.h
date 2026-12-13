@@ -95,6 +95,9 @@ struct delayed_work { struct work_struct work; unsigned long delay; };
 #define to_delayed_work(w) container_of(w, struct delayed_work, work)
 static inline bool schedule_delayed_work(struct delayed_work *w, unsigned long d) { w->work.pending = 1; w->delay = d; return true; }
 static inline bool cancel_delayed_work_sync(struct delayed_work *w) { bool p = w->work.pending; w->work.pending = 0; return p; }
+extern int system_wq_obj;
+#define system_wq (&system_wq_obj)
+static inline bool mod_delayed_work(void *wq, struct delayed_work *w, unsigned long d) { w->work.pending = 1; w->delay = d; return true; }
 static inline bool schedule_work(struct work_struct *w) { w->pending = 1; return true; }
 static inline bool cancel_work_sync(struct work_struct *w) { bool p = w->pending; w->pending = 0; return p; }
 static inline unsigned int work_busy(struct work_struct *w) { return 0; }
@@ -196,8 +199,9 @@ struct firmware { size_t size; const u8 *data; };
 int request_firmware(const struct firmware **fw, const char *name, struct device *d);
 void release_firmware(const struct firmware *fw);
 
-struct gpio_desc { int dummy; };
-enum gpiod_flags { GPIOD_ASIS };
+struct gpio_desc { int card; };	/* INT pin: card 0/1; -1 = reset line */
+enum gpiod_flags { GPIOD_ASIS, GPIOD_IN };
+int gpiod_get_value_cansleep(const struct gpio_desc *g);
 struct gpio_desc *gpiod_get(struct device *d, const char *con, enum gpiod_flags f);
 int gpiod_direction_output(struct gpio_desc *g, int v);
 int gpiod_direction_input(struct gpio_desc *g);

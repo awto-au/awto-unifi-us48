@@ -16,6 +16,9 @@ struct led_trigger *trig_last[NCHIPS][4];
 int trig_events[NCHIPS][4][2];
 s64 stub_now_ms = 1000;
 struct net init_net;
+int system_wq_obj;
+unsigned int allow_cor;
+int gpio_reads;
 
 static int mux_sel;
 static struct device *devs[16];
@@ -179,9 +182,19 @@ const unsigned char *harness_fw_image(void) { return fw_image; }
 
 struct gpio_desc *gpiod_get(struct device *d, const char *con, enum gpiod_flags f)
 {
-	static struct gpio_desc g;
+	static struct gpio_desc rst = { -1 }, intg[2] = { { 0 }, { 1 } };
 
-	return &g;
+	return !strcmp(con, "int") ? &intg[d->chip / 6] : &rst;
+}
+
+/* INT is low (logical 1) while any chip of the card has an unmasked status bit set */
+int gpiod_get_value_cansleep(const struct gpio_desc *g)
+{
+	gpio_reads++;
+	for (int i = 6 * g->card; i < 6 * g->card + 6; i++)
+		if (mchip[i].reg[0x00] & mchip[i].reg[0x01])
+			return 1;
+	return 0;
 }
 
 int gpiod_direction_output(struct gpio_desc *g, int v)
@@ -280,6 +293,13 @@ void chip_overload(int chip, int port)
 	c->pd[port].faulted = true;
 	c->reg[0x60 + 4 * port + 2] += 0x10;	/* overload counter: high nibble */
 }
+void chip_event(int chip, int reg00_bit, int evt_reg, int port)
+{
+	mchip[chip].reg[0x00] |= reg00_bit;
+	if (evt_reg)
+		mchip[chip].reg[evt_reg] |= 0x10 << port;
+}
+
 void chip_hwd_expire(int chip)
 {
 	struct chip *c = &mchip[chip];
@@ -338,12 +358,18 @@ int model_read(struct chip *c, int reg)
 		v = 0x80 | (c->hwd_armed << 1) | c->hwd_expired;
 	else if (reg == 0x21 || reg == 0x20)
 		v = c->reg[reg];
+	if (reg == 0x00)
+		return v;	/* INT status follows the event registers, a read does not clear it */
 	if (REG_COR[reg]) {
-		if (reg < 0x60 || reg > 0x6f) {
+		if ((reg < 0x60 || reg > 0x6f) && !(allow_cor & BIT(reg))) {
 			cor_reads++;
 			last_cor_reg = reg;
 		}
 		c->reg[reg] = 0;
+		if (reg == 0x03)
+			c->reg[0x00] &= ~0x02;
+		if (reg == 0x07)
+			c->reg[0x00] &= ~0x04;
 	}
 	return v;
 }
