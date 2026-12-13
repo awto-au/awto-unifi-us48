@@ -217,7 +217,7 @@ static const struct ethtool_ops xe_ethtool_ops = {
 };
 
 /* Unit 1: DT child "cmic" of the endpoint (aux device node). Unit 0's platform device has no node: by path. */
-static struct fwnode_handle *xe_port_node(struct us48_cmic *u, u8 front)
+struct fwnode_handle *us48_port_node(struct us48_cmic *u, u8 front)
 {
 	struct fwnode_handle *ports, *child;
 	u32 reg;
@@ -273,7 +273,7 @@ int us48_xe_cage_present(struct us48_port *p)
 
 int us48_xe_phylink_create(struct us48_port *p)
 {
-	struct fwnode_handle *fw = xe_port_node(p->u, p->cfg->front);
+	struct fwnode_handle *fw = us48_port_node(p->u, p->cfg->front);
 	phy_interface_t iface = PHY_INTERFACE_MODE_10GBASER;
 	struct phylink *pl;
 

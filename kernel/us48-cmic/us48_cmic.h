@@ -379,6 +379,7 @@ int us48_mdio_register(struct us48_cmic *u);
 struct phy_device *us48_port_phy(const struct us48_port *p);
 int us48_phy_init(void);
 void us48_phy_exit(void);
+struct fwnode_handle *us48_port_node(struct us48_cmic *u, u8 front);	/* DT ethernet-ports child with reg = front, put after use */
 int us48_phy_connect(struct us48_port *p);	/* ndo_open, no driver lock held */
 void us48_phy_start(struct us48_port *p);
 void us48_phy_stop(struct us48_port *p);

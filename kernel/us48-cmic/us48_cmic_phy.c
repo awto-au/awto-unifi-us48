@@ -9,6 +9,9 @@
 #include <linux/delay.h>
 #include <linux/module.h>
 #include <linux/phy.h>
+#include <linux/of.h>
+#include <linux/property.h>
+#include <linux/pse-pd/pse.h>
 
 #include "bcm-phy-lib.h"
 #include "us48_cmic.h"
@@ -26,6 +29,9 @@
 static bool phy_ecd;
 module_param(phy_ecd, bool, 0644);
 MODULE_PARM_DESC(phy_ecd, "1 = ethtool --cable-test runs the BCM54xx ECD (exp 0x0fc0..); not yet proven on the BCM54282");
+static bool pse_attach;
+module_param(pse_attach, bool, 0444);
+MODULE_PARM_DESC(pse_attach, "attach the DT port node's pses (PoE PI) to the PHY while the port is open: ethtool --show-pse/--set-pse (#155); pins bcm59111 and may cut a PI on port stop, see docs/poe-pse.md; default off");
 static bool phy_eee;
 module_param(phy_eee, bool, 0444);
 MODULE_PARM_DESC(phy_eee, "1 = report EEE abilities and drive the LPI feature bits; the MAC has no LPI support yet");
@@ -314,6 +320,35 @@ static void us48_adjust_link(struct net_device *nd)
 		    !ph->link ? "" : ph->speed == SPEED_1000 ? " 1000M" : ph->speed == SPEED_100 ? " 100M" : " 10M");
 }
 
+/* #155: ethnl finds the PSE through the attached PHY (netdev->phydev), so the control lives exactly as long as the attachment. */
+static void us48_pse_get(struct us48_port *p, struct phy_device *ph)
+{
+	struct fwnode_handle *fw;
+	struct pse_control *psec;
+
+	if (!pse_attach || ph->psec)
+		return;
+	fw = us48_port_node(p->u, p->cfg->front);
+	if (!fw)
+		return;
+	if (!fwnode_property_present(fw, "pses")) {
+		fwnode_handle_put(fw);
+		return;
+	}
+	psec = of_pse_control_get(to_of_node(fw), ph);
+	fwnode_handle_put(fw);
+	if (IS_ERR(psec))
+		netdev_info(p->ndev, "no PSE control yet (%pe): bcm59111 not loaded? retried at the next open\n", psec);
+	else
+		ph->psec = psec;
+}
+
+static void us48_pse_put(struct phy_device *ph)
+{
+	pse_control_put(ph->psec);
+	ph->psec = NULL;
+}
+
 /* ndo_open (re-attached on every open, detached in ndo_stop), no driver lock held (phydev->lock is taken before link_lock by adjust_link). */
 int us48_phy_connect(struct us48_port *p)
 {
@@ -332,6 +367,7 @@ int us48_phy_connect(struct us48_port *p)
 	if (ret) {
 		netdev_err(p->ndev, "phy_connect_direct failed (%d)\n", ret);
 	} else {
+		us48_pse_get(p, ph);
 		us48_ls_port_add(p);
 		us48_phy_dump(ph, "connect");
 	}
@@ -350,6 +386,7 @@ void us48_phy_disconnect(struct us48_port *p)
 {
 	if (p->ndev->phydev) {
 		us48_ls_port_del(p);
+		us48_pse_put(p->ndev->phydev);
 		phy_disconnect(p->ndev->phydev);
 	}
 }
