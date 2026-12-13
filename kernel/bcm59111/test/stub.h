@@ -1,5 +1,6 @@
 /* Host shim of the kernel API used by bcm59111.c (scripts/poe_harness.py). Force-included; every <linux/...> header is empty. */
 #ifndef BCM_STUB_H
+#define READ_ONCE(x) (x)
 #define BCM_STUB_H
 #include <ctype.h>
 #include <errno.h>
@@ -24,6 +25,7 @@ typedef int64_t ktime_t;
 #define THIS_MODULE NULL
 #define EXPORT_SYMBOL_GPL(s)
 #define module_param(n, t, p)
+#define module_param_named(n, v, t, p)
 #define module_param_cb(n, o, a, p)
 #define MODULE_PARM_DESC(n, d)
 #define MODULE_DESCRIPTION(d)

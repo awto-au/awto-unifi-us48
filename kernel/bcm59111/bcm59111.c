@@ -290,6 +290,26 @@ static int bcm_pi_get_admin_state(struct pse_controller_dev *pcdev, int id, stru
 	return 0;
 }
 
+static int bcm_front_port(struct bcm59111 *b, int id);
+
+static bool bcm_port_has_link(struct bcm59111 *b, int id)
+{
+	struct net_device *nd;
+	char name[16];
+	int port = bcm_front_port(b, id);
+	bool up;
+
+	if (port < 0)
+		return false;
+	snprintf(name, sizeof(name), "ge%d", port + 1);
+	nd = dev_get_by_name(&init_net, name);
+	if (!nd)
+		return false;
+	up = netif_carrier_ok(nd);
+	dev_put(nd);
+	return up;
+}
+
 static int bcm_pi_get_pw_status(struct pse_controller_dev *pcdev, int id, struct pse_pw_status *ps)
 {
 	struct bcm59111 *b = to_bcm(pcdev);
@@ -311,8 +331,8 @@ static int bcm_pi_get_pw_status(struct pse_controller_dev *pcdev, int id, struct
 	st = rd(b, REG_STAT_P(id));
 	if (st < 0)
 		return st;
-	/* detect nibble 1 = short; 2, 3, 5 = invalid signature, 6 = open: all "searching" */
-	ps->c33_pw_status = (st & 0xf) == 1 ? ETHTOOL_C33_PSE_PW_D_STATUS_FAULT :
+	/* detect nibble 1 = short, but "searching" on a port with an Ethernet link (a non-PD, Dan 2026-12-13, #26); 2, 3, 5, 6: searching */
+	ps->c33_pw_status = (st & 0xf) == 1 && !bcm_port_has_link(b, id) ? ETHTOOL_C33_PSE_PW_D_STATUS_FAULT :
 					      ETHTOOL_C33_PSE_PW_D_STATUS_SEARCHING;
 	return 0;
 }

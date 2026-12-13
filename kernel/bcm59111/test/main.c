@@ -376,7 +376,13 @@ static void detect_states(void)
 	CHECK(ps.c33_pw_status == ETHTOOL_C33_PSE_PW_D_STATUS_SEARCHING, "open port: searching");
 	mchip[0].pd[0] = (struct pd){ .present = true, .shorted = true };
 	bcm_pi_get_pw_status(&b->pcdev, 0, &ps);
-	CHECK(ps.c33_pw_status == ETHTOOL_C33_PSE_PW_D_STATUS_FAULT, "detect nibble 1: fault (current behaviour, #155)");
+	CHECK(ps.c33_pw_status == ETHTOOL_C33_PSE_PW_D_STATUS_FAULT, "detect nibble 1: fault");
+	netdev_exists = true;
+	stub_netdev.carrier = true;
+	bcm_pi_get_pw_status(&b->pcdev, 0, &ps);
+	CHECK(ps.c33_pw_status == ETHTOOL_C33_PSE_PW_D_STATUS_SEARCHING, "short with an Ethernet link: searching");
+	stub_netdev.carrier = false;
+	netdev_exists = false;
 	for (int d = 2; d <= 5; d += (d == 3) ? 2 : 1) {
 		mchip[0].pd[0] = (struct pd){ .present = true, .detect = d };
 		bcm_pi_get_pw_status(&b->pcdev, 0, &ps);
