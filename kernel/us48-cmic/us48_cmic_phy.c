@@ -12,6 +12,7 @@
 #include <linux/of.h>
 #include <linux/property.h>
 #include <linux/pse-pd/pse.h>
+#include <linux/rtnetlink.h>
 
 #include "bcm-phy-lib.h"
 #include "us48_cmic.h"
