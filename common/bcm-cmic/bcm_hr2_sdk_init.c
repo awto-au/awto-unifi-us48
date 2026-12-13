@@ -12,6 +12,7 @@
 #include <linux/delay.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>
+#include <linux/ktime.h>
 #include <linux/printk.h>
 #include "bcm_cmic.h"
 #include "bcm_cmic_hr2_sdk_data.h"
@@ -1326,7 +1327,7 @@ int bcm_hr2_top_reset(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
 /* ---- A2: XLPORT XGXS + MAC reset ---- */
 
 #define XGXS_STEP_US	990	/* sleep_usec 1100 (drv_common.c:4047) -10 %; the oracle does not model waits */
-#define XGXS_RESET_MS	9	/* (sleep_usec + 10000) = 11.1 ms after RSTB_HW low (:4130), -10 % rounded down; udelay() caps at 2 ms */
+#define XGXS_RESET_US	9990	/* (sleep_usec + 10000) = 11.1 ms after RSTB_HW low (:4130), -10 % */
 #define XMAC_RESET_US	9	/* sal_udelay(10) (hurricane2.c:3190), -10 % */
 
 /* _soc_xgxs_reset_single_tsc (soc/common/drv.c:4044-4155), lcpll default 1; HR2 has no iddq_new_default. */
@@ -1341,7 +1342,8 @@ static void xgxs_reset(struct sdk *s, u32 blk)
 	udelay(XGXS_STEP_US);
 	v &= ~HR2_XLPORT_XGXS0_CTRL_REG_RSTB_HW_MASK;
 	wreg(s, blk, HR2_XLPORT_XGXS0_CTRL_REG_OFFS, v);
-	mdelay(XGXS_RESET_MS);
+	mdelay(XGXS_RESET_US / 1000);
+	udelay(XGXS_RESET_US % 1000);	/* udelay() caps at 2 ms */
 	v |= HR2_XLPORT_XGXS0_CTRL_REG_RSTB_HW_MASK;
 	wreg(s, blk, HR2_XLPORT_XGXS0_CTRL_REG_OFFS, v);
 	udelay(XGXS_STEP_US);
@@ -1374,12 +1376,13 @@ int bcm_hr2_tsc_reset(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
 /* ---- A3: IPIPE/EPIPE table reset ---- */
 
 #define HW_RESET_POLL_US	10	/* DONE poll interval; the oracle does not model waits */
-#define HW_RESET_LIMIT_US	410	/* 0x8000 entries at 1 per core clock (>= 100 MHz) = 330 us, x1.25; SDK 50 ms (hurricane2.c:1886) */
+#define HW_RESET_LIMIT_US	285	/* IPIPE RESET_ALL (longest range): board-measured duration (#233) x1.25 */
 #define HU2_L3_DEFIP_ENTRIES	64	/* SOC_MEM_INFO index count on HR2; regdb shows the superset 512 */
 
 /* DONE poll of an ING/EGR_HW_RESET_CONTROL register; expiry = logged, counted as a failed op (SDK warns and goes on). */
 static void hw_reset_wait(struct sdk *s, u32 blk, u32 addr, u32 done, const char *what)
 {
+	ktime_t t0 = ktime_get();
 	u32 us;
 
 	for (us = 0; us <= HW_RESET_LIMIT_US; us += HW_RESET_POLL_US) {
@@ -1387,7 +1390,8 @@ static void hw_reset_wait(struct sdk *s, u32 blk, u32 addr, u32 done, const char
 			return;
 		udelay(HW_RESET_POLL_US);
 	}
-	pr_err("bcm-cmic: %s DONE not set within %u us (waited %u us)\n", what, HW_RESET_LIMIT_US, us);
+	pr_err("bcm-cmic: %s DONE not set within %u us (elapsed %lld us)\n", what, HW_RESET_LIMIT_US,
+	       ktime_us_delta(ktime_get(), t0));
 	s->bad++;
 }
 
@@ -1918,7 +1922,7 @@ int bcm_hr2_oam_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
 }
 
 #define SDK_PPA_POLL_US		10
-#define SDK_PPA_LIMIT_US	150	/* PPA walk of L2_ENTRY (16384 entries) at 1 per core clock (135 MHz) = 121 us, x1.25; stock sees COMPLETE within 4 reads */
+#define SDK_PPA_LIMIT_US	860	/* per-port age walk of L2_ENTRY: board-measured duration (#233) x1.25 */
 #define SDK_REPL_EXCL		(HR2_PER_PORT_REPL_CONTROL_EXCL_STATIC_MASK | HR2_PER_PORT_REPL_CONTROL_EXCL_PENDING_MASK)	/* stock value */
 
 /*
@@ -1928,6 +1932,7 @@ int bcm_hr2_oam_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
 static void l2_flush_port(struct sdk *s, const struct bcm_hr2_cfg *cfg, u32 port)
 {
 	u32 pbm = pbmp_all(cfg) & ~1U & ~cfg->hg_pbmp, p, w[MAX_ENTRY_WORDS], age, us;
+	ktime_t t0;
 	u8 cml[NUM_PORT], mov[NUM_PORT];
 
 	for (p = 1; p < NUM_PORT; p++) {
@@ -1944,9 +1949,11 @@ static void l2_flush_port(struct sdk *s, const struct bcm_hr2_cfg *cfg, u32 port
 	age = FIELD_PREP(HR2_PER_PORT_AGE_CONTROL_PORT_NUM_MASK, port);
 	wreg(s, BLK_IPIPE, HR2_PER_PORT_AGE_CONTROL_OFFS, age);
 	wreg(s, BLK_IPIPE, HR2_PER_PORT_AGE_CONTROL_OFFS, age | HR2_PER_PORT_AGE_CONTROL_START_MASK);
+	t0 = ktime_get();
 	for (us = 0; !(rreg(s, BLK_IPIPE, HR2_PER_PORT_AGE_CONTROL_OFFS) & HR2_PER_PORT_AGE_CONTROL_COMPLETE_MASK); us += SDK_PPA_POLL_US) {
 		if (us >= SDK_PPA_LIMIT_US) {
-			pr_err("bcm-cmic: port %u L2 flush: no COMPLETE after %u us\n", port, us);
+			pr_err("bcm-cmic: port %u L2 flush: no COMPLETE within %u us (elapsed %lld us)\n", port, SDK_PPA_LIMIT_US,
+			       ktime_us_delta(ktime_get(), t0));
 			s->bad++;
 			break;
 		}
