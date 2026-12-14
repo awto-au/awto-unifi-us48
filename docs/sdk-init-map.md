@@ -78,7 +78,8 @@
 
 - Unit 0 list: 30 hook markers + 11 gap/wait words (41 words), no replayed ops. Both units call `bcm_hr2_app_config` after the list.
 - `init_oracle.py diff --explain-filter`: RESULT OK on unit 0 (12,884 keys) and unit 1 (12,918 keys; was 1,202 model mismatches): C1/C2 ops are filtered (`APP_PHASES`) except the registers `bcm_hr2_app_config` writes (`APP_REGS`), whose stock final values ours equals.
-- Board (warm reload, 2026-12-14): stack up, switchdev 120 PASS, xloop 21 PASS, stp_loop PASS, route_nat_fw PASS, copper_check 8/8, xe50 ARP reply.
+- Board, image 8e08d29 (uboot-2 + kernel0), 2026-12-15: U-Boot own init 19,824 ops 0 failed + ping; 5 relay cold boots, stack up on all 5; after a cold boot: switchdev 120 PASS, xloop 21 PASS, stp_loop PASS, route_nat_fw PASS, copper_check 8/8, xe50 ARP reply. Same set PASS after a warm reload. Boot 3: unit 1 xe TSC PLL failed all 3 tries (#235, not this change).
+- Cold-boot readback (`replay_readback.py read --table <old list>`) vs the old replay: differences only in the not-written list below, E2EFC (inert), bridge-state PORT_TAB, debug counter selects / sFlow seeds, CPU MAXBUCKETCONFIG cos 4/5 (stock caps the CPU, #34: now 0).
 - Not written, stock value differs from ours (reason): FP selectors/UDF/slice keys (no FP user); UNKNOWN_MCAST_BLOCK_MASK CPU bit (#127, the driver clears it); VLAN 4094 (FASTPATH internal VLAN); STORM_CONTROL_METER_CONFIG quantum 0xfa0 (packet mode only; `us48_cmic_storm` runs byte mode); EGR_MTU_SIZE 0x5f2 (reset 0x3fff; the GE MAC caps at 1522); PORT_TAB[13] TRUST_DOT1P_PTR 1 (one port's FASTPATH profile); MAC_0/1 (FASTPATH system MAC).
 
 ## Oracle result before C1/C2 (2026-12-13)
