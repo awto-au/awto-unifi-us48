@@ -20,7 +20,10 @@
 #define POL_W			8
 #define FP_ENT			256			/* TCAM index stride per slice */
 #define FP_CAP			128			/* usable entries per slice: BCM53344 field_slice_size128 (SDK feature.c) */
-#define FP_NSLICE		2			/* slices this driver owns: 0 = IPv4, 1 = MAC */
+#define FP_NSLICE		2			/* user rule slices: 0 = IPv4, 1 = MAC */
+#define FP_SYS_SLICE		2			/* driver rules: CPU queue classes (us48_cmic_cpuq.c) */
+/* Logical -> physical slice. A higher physical slice wins conflicting actions: user rules beat the system defaults. */
+#define FP_PHYS(s)		((s) == FP_SYS_SLICE ? 0 : (s) + 1)
 
 /* Key bit = 3 + qualifier offset (KEY), 237 + offset (MASK); offsets = SDK hurricane2/field.c ingress qualifiers. */
 #define K_KEY			3
@@ -37,8 +40,9 @@
 #define Q_ETYPE_F2		77	/* F2 sel 5 (slice 1): EtherType, SrcMac, DstMac */
 #define Q_SMAC			93
 #define Q_DMAC			141
-/* F1, F2, F3 per slice. Port match is in the key: FP_GLOBAL_MASK_TCAM IPBM is ignored on BCM53344 (#241). */
-static const u8 fp_sel[FP_NSLICE][3] = { { 1, 0, 0 }, { 1, 5, 0 } };
+/* F1, F2, F3 per physical slice (system, IPv4, MAC). Port match is in the key: FP_GLOBAL_MASK_TCAM IPBM is ignored
+ * on BCM53344 (#241). */
+static const u8 fp_sel[FP_SYS_SLICE + 1][3] = { { 1, 5, 0 }, { 1, 0, 0 }, { 1, 5, 0 } };
 
 /* FP_POLICY_TABLE fields (lsb) and SDK trx/field.c action values; G/Y/R = meter colours, all set alike. */
 #define P_R_DROP		147
@@ -166,7 +170,7 @@ static int fp_unit_setup(struct us48_cmic *u)
 		ret = mrd(u, FP_PORT_FIELD_SEL(p), e, 5);
 		if (ret)
 			return ret;
-		for (s = 0; s < FP_NSLICE; s++) {
+		for (s = 0; s < ARRAY_SIZE(fp_sel); s++) {
 			bput(e, 15 * s, 4, fp_sel[s][0]);
 			bput(e, 15 * s + 4, 4, fp_sel[s][1]);
 			bput(e, 15 * s + 8, 4, fp_sel[s][2]);
@@ -188,19 +192,19 @@ static int fp_unit_setup(struct us48_cmic *u)
 	for (s = 0; s < FP_NSLICE; s++)
 		INIT_LIST_HEAD(&f->rules[s]);
 	f->ready = true;
-	dev_info(u->dev, "fp: slices 0..%d keyed (IPv4 / MAC)\n", FP_NSLICE - 1);
+	dev_info(u->dev, "fp: slices keyed: 0 system, 1 IPv4, 2 MAC\n");
 	return 0;
 }
 
 static u32 ctr_addr(const struct fp_rule *r)
 {
-	return FP_COUNTER(r->slice * FP_ENT + r->ctr);
+	return FP_COUNTER(FP_PHYS(r->slice) * FP_ENT + r->ctr);
 }
 
 /* Entry r at slice index i: TCAM invalid first so no packet sees r's key with the old policy. */
 static int fp_write(struct us48_cmic *u, struct fp_rule *r, int i)
 {
-	u32 hw = r->slice * FP_ENT + i, zero[TCAM_W] = {};
+	u32 hw = FP_PHYS(r->slice) * FP_ENT + i, zero[TCAM_W] = {};
 
 	return mwr(u, FP_TCAM(hw), zero, TCAM_W) ?: mwr(u, FP_POLICY(hw), r->pol, POL_W) ?:
 	       mwr(u, FP_GMASK(hw), r->gmask, 3) ?: mwr(u, FP_TCAM(hw), r->tcam, TCAM_W);
@@ -208,7 +212,7 @@ static int fp_write(struct us48_cmic *u, struct fp_rule *r, int i)
 
 static int fp_clear(struct us48_cmic *u, int slice, int i)
 {
-	u32 hw = slice * FP_ENT + i, z[TCAM_W] = {};
+	u32 hw = FP_PHYS(slice) * FP_ENT + i, z[TCAM_W] = {};
 
 	return mwr(u, FP_TCAM(hw), z, TCAM_W) ?: mwr(u, FP_GMASK(hw), z, 3) ?: mwr(u, FP_POLICY(hw), z, POL_W);
 }
@@ -631,11 +635,47 @@ void us48_fp_port_gone(struct us48_port *p)
 	mutex_unlock(&fp_mutex);
 }
 
+/* System slice: CPU queue by DMAC on every port (docs/cpu-protect.md). Lowest index wins. */
+static const struct { u64 dmac, mask; u8 pri; } fp_sys[] = {
+	{ 0x0180c2000000ULL, 0xfffffffffff0ULL, 7 },	/* link-local control: STP, LACP, 802.1X, LLDP */
+	{ 0x027573343800ULL, 0xffffffffff00ULL, 6 },	/* the driver's own MACs (us48 prefix): host traffic */
+};
+
+int us48_fp_sys_init(struct us48_cmic *u)
+{
+	struct fp_rule r;
+	int i, ret;
+
+	mutex_lock(&fp_mutex);
+	ret = fp_unit_setup(u);
+	for (i = 0; !ret && i < ARRAY_SIZE(fp_sys); i++) {
+		memset(&r, 0, sizeof(r));
+		r.slice = FP_SYS_SLICE;
+		kput(r.tcam, Q_DMAC, 48, fp_sys[i].dmac, fp_sys[i].mask);
+		dm_to_xy(r.tcam, 2, 236, 234);
+		bput(r.tcam, 0, 2, 3);
+		dm_to_xy(r.gmask, 1, 38, 37);
+		bput(r.gmask, 0, 1, 1);
+		pol3(r.pol, P_R_CHPRI, P_Y_CHPRI, P_G_CHPRI, 3, 5);
+		pol3(r.pol, P_R_PRI, P_Y_PRI, P_G_PRI, 5, fp_sys[i].pri);
+		bput(r.pol, P_CTR_MODE, 3, 1);
+		bput(r.pol, P_CTR_IDX, 7, i);
+		pol_parity(r.pol);
+		ret = fp_write(u, &r, i);
+	}
+	mutex_unlock(&fp_mutex);
+	return ret;
+}
+
 /* Start of unit remove: its rules out of the hardware; the slice setup is redone at the next bind. */
 void us48_fp_unit_exit(struct us48_cmic *u)
 {
+	int i;
+
 	mutex_lock(&fp_mutex);
 	fp_flush(u, NULL, NULL);
+	for (i = 0; i < ARRAY_SIZE(fp_sys); i++)
+		fp_clear(u, FP_SYS_SLICE, i);
 	fp_u[u->modid].ready = false;
 	mutex_unlock(&fp_mutex);
 }

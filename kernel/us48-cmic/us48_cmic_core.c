@@ -392,6 +392,19 @@ static void schan_unit_set(struct us48_cmic *u, bool on)
 	mutex_unlock(&schan_lock);
 }
 
+/* fn on every probed unit, schan_lock held (unbind waits); stops at the first error. */
+int us48_for_each_unit(int (*fn)(struct us48_cmic *u, void *arg), void *arg)
+{
+	int i, ret = 0;
+
+	mutex_lock(&schan_lock);
+	for (i = 0; i < ARRAY_SIZE(schan_units) && !ret; i++)
+		if (schan_units[i])
+			ret = fn(schan_units[i], arg);
+	mutex_unlock(&schan_lock);
+	return ret;
+}
+
 static void schan_put(const char *fmt, ...)
 {
 	va_list ap;
@@ -1953,6 +1966,7 @@ int us48_probe_common(struct device *dev, struct device *dma_dev, void __iomem *
 	us48_led_chain_cfg(u);	/* SDK order: _hurricane2_ledup_init before _soc_hu2_power_Optimize */
 	us48_pwr_save(u);
 	us48_storm_unit_init(u);	/* after the ports exist */
+	us48_cpuq_unit_init(u);
 	if (!sbus(u, 0x0b, BLK_IPIPE, EPC_LINK_BMAP_64, link, 2)) {
 		for (i = 0; i < u->nports; i++)
 			link[0] |= BIT(u->port[i]->cfg->lport);

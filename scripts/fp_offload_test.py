@@ -27,6 +27,7 @@ import hwdb  # noqa: E402
 
 LOG = Path(__file__).resolve().parent.parent / "tmp/logs/fp_offload_test.log"
 FP_TCAM, FP_COUNTER, BLK_IPIPE = 0x3c040000, 0x3c140000, 10
+V4, MAC = 256, 512	# physical slices 1 (IPv4) and 2 (MAC); slice 0 = the driver's CPU-queue rules
 # copper autoneg after a netns move: ~3 s typical; poll 0.2 s, give up at 6 s (2x) = FAIL naming the port
 CARRIER_S = 6.0
 ST = "/tmp/fpt"
@@ -132,10 +133,10 @@ def run_loop(unit: int, a: str, b: str, t: str, r: str) -> list[str]:
     setup(a, b)
     check("baseline ping", ping())
     nft("ip protocol icmp counter drop")
-    c0 = rmem(unit, FP_COUNTER, 3)
+    c0 = rmem(unit, FP_COUNTER + V4, 3)
     blocked = not ping()
-    c1 = rmem(unit, FP_COUNTER, 3)
-    tc = rmem(unit, FP_TCAM, 15)
+    c1 = rmem(unit, FP_COUNTER + V4, 3)
+    tc = rmem(unit, FP_TCAM + V4, 15)
     check("icmp drop blocks ping", blocked)
     check("FP_TCAM[0] valid", tc[0] & 3 == 3, f"w0={tc[0]:#x}")
     check("FP_COUNTER[0] counts", (c1[0] & 0x1fffffff) - (c0[0] & 0x1fffffff) >= 2, f"{c0[0]:#x} -> {c1[0]:#x}")
@@ -149,12 +150,12 @@ def run_loop(unit: int, a: str, b: str, t: str, r: str) -> list[str]:
     check("MAC drop (slice 1) blocks ping", not ping())
     sh(f"{ns('fpb')} nft delete table netdev fpt")
     check("ping after table delete", ping())
-    t0, t1 = rmem(unit, FP_TCAM, 15), rmem(unit, FP_TCAM + 256, 15)
+    t0, t1 = rmem(unit, FP_TCAM + V4, 15), rmem(unit, FP_TCAM + MAC, 15)
     check("FP_TCAM slices 0/1 index 0 cleared", not (t0[0] & 3) and not (t1[0] & 3))
     tc_checks(unit, a, b, t, r, check)
     nft("ip protocol icmp drop")
     teardown(a, b, t)	# port leaves the netns with its chain live: nft sends no unbind, the driver flushes on unregister
-    t0 = rmem(unit, FP_TCAM, 15)
+    t0 = rmem(unit, FP_TCAM + V4, 15)
     check("netns exit with a live chain clears FP_TCAM", not (t0[0] & 3), f"w0={t0[0]:#x}")
     return fails
 

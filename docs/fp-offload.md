@@ -35,6 +35,7 @@ Stateless per-port rules in the ASIC field processor instead of the A9. Driver: 
 
 ## Hardware facts (BCM53344, SDK 6.5.16 + board, 2026-12-15)
 
+- Slices: physical 0 = driver CPU-queue rules ([cpu-protect.md](cpu-protect.md)), 1 = IPv4 user rules, 2 = MAC user rules; a higher slice wins a conflicting action.
 - `field_slice_size128` (SDK `feature.c`): 128 entries per slice, slice s at FP_TCAM index s × 256; counters slice × 256 + 2 × COUNTER_INDEX (mode 1 = even slot, verified).
 - `fp_stage_multi_stage` false: no VFP / EFP stage on this part.
 - FP_GLOBAL_MASK_TCAM IPBM is ignored (rule matched with IPBM of another port and with VALID 0): the port must be in the key. VALID still written (SDK).
