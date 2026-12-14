@@ -257,6 +257,8 @@ int bcm_hr2_l3_defaults(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 int bcm_hr2_oam_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 int bcm_hr2_hg_port_up(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 int bcm_hr2_hg2_mode(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
+/* Stock application config (C1/C2): hashing, L2 age, CPU exceptions, DoS sizes, CoS WDRR weights, egress remark/IFG. */
+int bcm_hr2_app_config(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 /* A6 SER range setup alone (SDK soc_generic_ser_init for the HR2 parity TCAM ranges). */
 int bcm_hr2_ser_init(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);
 int bcm_hr2_parity_enable(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg);

@@ -2327,3 +2327,66 @@ int bcm_hr2_core_pll_load(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg
 		rmw(&s, BLK_TOP, HR2_TOP_MISC_CONTROL_1_OFFS, 0, HR2_TOP_MISC_CONTROL_1_CMIC_TO_CORE_PLL_LOAD_MASK);
 	return s.bad;
 }
+
+/* ---- Stock application config (phases C1/C2, #233): FASTPATH API calls after chip init, values from the trace ---- */
+
+#define APP_AGE_S		300	/* bcm_l2_age_timer_set; the driver sets the bridge's ageing time on join */
+#define APP_ICMP_BIG		520	/* DOS_CONTROL BIG_ICMP(V6)_PKT_SIZE */
+#define APP_IFG_BYTES		20	/* EGR_SHAPING_CONTROL: preamble 8 + IPG 12, Ethernet ports */
+#define APP_COSARB_WDRR		3	/* XQCOSARBSEL COSARB */
+#define APP_WDRR_WEIGHT(cos)	(8 * ((cos) + 1))
+
+/*
+ * Same on both units (stock unit 0 and unit 1 hold identical values, tmp/regsweep/stock_all.txt). Not written: FP keys/UDF
+ * (no FP user), unknown-mcast CPU block (#127), VLAN 4094, storm quantum (us48_cmic_storm), E2EFC (XLMAC E2E_ENABLE stays 0).
+ */
+int bcm_hr2_app_config(struct bcm_cmic_unit *u, const struct bcm_hr2_cfg *cfg)
+{
+	struct sdk s = { u };
+	u32 pbm = pbmp_all(cfg), port, cos, w[2];
+	u64 v;
+
+	RMW_F(&s, BLK_MMU, MISCCONFIG, HR2_MISCCONFIG_OFFS, IPMC_IND_MODE, 1);
+	RMW_F(&s, BLK_IPIPE, L2_AUX_HASH_CONTROL, HR2_L2_AUX_HASH_CONTROL_OFFS, HASH_SELECT, 1);
+	rmw(&s, BLK_IPIPE, HR2_SW2_FP_DST_ACTION_CONTROL_OFFS, 0,
+	    HR2_SW2_FP_DST_ACTION_CONTROL_SRC_REMOVAL_EN_MASK | HR2_SW2_FP_DST_ACTION_CONTROL_HG_SRC_REMOVAL_EN_MASK);
+	wreg(&s, BLK_IPIPE, HR2_L2_AGE_TIMER_OFFS, HR2_L2_AGE_TIMER_AGE_ENA_MASK | FIELD_PREP(HR2_L2_AGE_TIMER_AGE_VAL_MASK, APP_AGE_S));
+	if (bcm_cmic_reg_read(u, BLK_IPIPE, HR2_ING_CONFIG_64_OFFS, w, 2, NULL))	/* 64-bit register */
+		s.bad++;
+	v = w[0] | (u64)w[1] << 32;
+	v &= ~(HR2_ING_CONFIG_64_L2DST_HIT_ENABLE_MASK | HR2_ING_CONFIG_64_L3SRC_HIT_ENABLE_MASK | HR2_ING_CONFIG_64_ARP_RARP_TO_FP_MASK);
+	v |= HR2_ING_CONFIG_64_SNAP_OTHER_DECODE_ENABLE_MASK | HR2_ING_CONFIG_64_SVL_ENABLE_MASK |
+	     HR2_ING_CONFIG_64_LOOKUP_L2MC_WITH_FID_ID_MASK | HR2_ING_CONFIG_64_TREAT_PKTPRI_AS_DOT1P_MASK;
+	w[0] = (u32)v;
+	w[1] = (u32)(v >> 32);
+	bcm_hr2_sdk_ops++;
+	if (bcm_cmic_schan_op(u, BCM_SCHAN_WRITE_REG, BLK_IPIPE, HR2_ING_CONFIG_64_OFFS, w, 2, NULL))
+		s.bad++;
+	rmw(&s, BLK_IPIPE, HR2_CPU_CONTROL_1_OFFS, 0,	/* L3 exceptions to the CPU */
+	    HR2_CPU_CONTROL_1_IPMCPORTMISS_TOCPU_MASK | HR2_CPU_CONTROL_1_IPMC_TTL1_ERR_TOCPU_MASK |
+	    HR2_CPU_CONTROL_1_L3UC_TTL1_ERR_TOCPU_MASK | HR2_CPU_CONTROL_1_L3UC_TTL_ERR_TOCPU_MASK |
+	    HR2_CPU_CONTROL_1_L3_MTU_FAIL_TOCPU_MASK | HR2_CPU_CONTROL_1_L3_SLOWPATH_TOCPU_MASK |
+	    HR2_CPU_CONTROL_1_V4L3DSTMISS_TOCPU_MASK | HR2_CPU_CONTROL_1_V4L3ERR_TOCPU_MASK |
+	    HR2_CPU_CONTROL_1_V6L3DSTMISS_TOCPU_MASK | HR2_CPU_CONTROL_1_V6L3ERR_TOCPU_MASK);
+	RMW_F(&s, BLK_IPIPE, DOS_CONTROL, HR2_DOS_CONTROL_OFFS, BIG_ICMP_PKT_SIZE, APP_ICMP_BIG);
+	RMW_F(&s, BLK_IPIPE, DOS_CONTROL_2, HR2_DOS_CONTROL_2_OFFS, BIG_ICMPV6_PKT_SIZE, APP_ICMP_BIG);
+	RMW_F(&s, BLK_EPIPE, EGR_CONFIG, HR2_EGR_CONFIG_OFFS, SNAP_OTHER_DECODE_ENABLE, 1);
+	rmw(&s, BLK_IPIPE, HR2_HASH_CONTROL_OFFS, 0,	/* HiGig trunk hash: L4 ports, src/dst for non-unicast */
+	    HR2_HASH_CONTROL_NON_UC_TRUNK_HASH_DST_ENABLE_MASK | HR2_HASH_CONTROL_NON_UC_TRUNK_HASH_SRC_ENABLE_MASK |
+	    HR2_HASH_CONTROL_UC_TRUNK_HASH_USE_SRC_PORT_MASK | HR2_HASH_CONTROL_USE_TCP_UDP_PORTS_MASK);
+	RMW_F(&s, BLK_IPIPE, ING_MISC_CONFIG2, HR2_ING_MISC_CONFIG2_OFFS, IPMC_MISS_AS_L2MC, 1);
+	for (port = 0; port < NUM_PORT; port++) {
+		if (!(pbm & BIT(port)))
+			continue;
+		RMW_F(&s, BLK_EPIPE, EGR_VLAN_CONTROL_1, PORT_REG(EGR_VLAN_CONTROL_1, port), REMARK_OUTER_DOT1P, 0);
+		if (!port)
+			continue;
+		if (!(cfg->hg_pbmp & BIT(port)))
+			wreg(&s, BLK_EPIPE, PORT_REG(EGR_SHAPING_CONTROL, port),
+			     FIELD_PREP(HR2_EGR_SHAPING_CONTROL_PACKET_IFG_BYTES_MASK, APP_IFG_BYTES));
+		wreg(&s, BLK_MMU, PORT_REG(XQCOSARBSEL, port), FIELD_PREP(HR2_XQCOSARBSEL_COSARB_MASK, APP_COSARB_WDRR));
+		for (cos = 0; cos < HR2_WRRWEIGHT_COS_NUMELS; cos++)
+			RMW_F(&s, BLK_MMU, WRRWEIGHT_COS, PORT_COS(WRRWEIGHT_COS, cos, port), WEIGHT, APP_WDRR_WEIGHT(cos));
+	}
+	return s.bad;
+}

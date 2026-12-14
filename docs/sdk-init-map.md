@@ -71,17 +71,23 @@
 | B6l OAM | 36 | **C code: `bcm_hr2_oam_init`** = `bcm_en_oam_init` `bcm_esw_enduro_oam.c:1927` + `soc_hurricane2_oam_handler_register` `hurricane2.c:4586` (IP1_INTR_ENABLE OAM fields `:712`, OAM_ENABLE / FILTER_ENABLE per port, IARB_OAM_REFRESH_CONTROL, OAM_TX_CONTROL, LMEP_COMMON) | p2l | [V] 36/36 |
 | B6m HiGig port up | 222 | **C code: `bcm_hr2_hg_port_up`** per HiGig port: `soc_port_credit_reset`, `soc_l2x_port_age` `soc_esw_l2x.c:1379` (freeze/thaw of CML `:1722`, PER_PORT_REPL/AGE_CONTROL `bcm_esw_firebolt_l2.c:947`, `:1019`, COMPLETE poll), `soc_egress_drain_cells`, counter clear with the EGR_PERQ first pass. Poll 10 us steps, limit 150 us (16384 L2_ENTRY entries at 135 MHz = 121 us x1.25); expiry = logged, counted as a failed op | p2l, HiGig pbmp | [V] 222/222 (blk 5/6 and EPC_LINK ops stay in the dropped list). Stock values, no SDK source: `SDK_REPL_EXCL`, EGR_PERQ first-pass image (BYTE_COUNTER 76 then EVEN_PARITY), freeze/thaw skips HiGig ports |
 | B6n HiGig2 mode | 2 | **C code: `bcm_hr2_hg2_mode`** = `bcm_esw_port_encap_set` (`bcm_esw_port.c` ~23060): PORT_TAB HIGIG2, EGR_PORT HIGIG2 on the first HiGig port | HiGig pbmp | [V] 2/2. Stock: first HiGig port only |
-| C1 run-time XLMAC/E2EFC/MODPORT | 467 | not SDK init: stock application config (HiGig2 stack port, E2EFC `IE2E_CONTROL`, `MODPORT_MAP_SEL` x29, `SRC_MODID_BLOCK` x128, XLMAC/XLPORT block 5/6 writes (dropped), PORT_TAB rewrites (860 words), unnamed MMU E2EFC/HG timer registers at `0x2031100..0x2035f00`) | modids, stack ports | Stays in the replay: stack/module topology of the stock configuration (`bcm_esw_stk_*`, `bcm_esw_port_*` calls, #231 profile table), no SDK default to derive it from. 298 kept ops |
-| C2 run-time FP/VLAN/L2/DOS/DSCP | 30855 | not SDK init: application (FASTPATH switchdrvr) API calls, sub-block map below | app config | Stays in the replay (4,373 kept ops, 18,435 words); the late tables (DSCP, FP TCAM/policy, VLAN protocol data, seq > 59000) are already dropped and loaded by the driver |
+| C1 run-time XLMAC/E2EFC/MODPORT | 467 | not SDK init: stock application config (HiGig2 on port 29, HiGig trunk 1 {28, 29}, E2EFC, `MODPORT_MAP_SEL` x29 = 0, `SRC_MODID_BLOCK` x128 = 0, XLMAC/XLPORT blk 5/6 (dropped)) | modids, stack ports | **Not written** (`gen_bcm_hr2_init.py --drop-phases`, default C1,C2). Stack fields are the driver's `stack_unit` on both units (`us48_cmic_sw.c`): PORT_TAB HIGIG2/HIGIG_TRUNK/HIGIG_TRUNK_ID + EGR_PORT HIGIG2 of 28/29, HG_TRUNK_BITMAP/GROUP, E2EFC_TX/RX_RMODID, MODPORT_MAP. E2EFC config is inert in stock: `XLMAC_E2E_CTRL` = 0 on both HiGig MACs of both units (every stock write), so no E2EFC frame leaves; not written. Zero tables = reset state |
+| C2 run-time FP/VLAN/L2/DOS/DSCP | 30855 | not SDK init: application (FASTPATH switchdrvr) API calls, sub-block map below | app config | **Not written**, except the registers of **`bcm_hr2_app_config`** (`bcm_hr2_sdk_init.c`, both units, mask bit 0x100; replaces the 8-entry `fin[]` override): MISCCONFIG IPMC_IND_MODE, L2_AUX_HASH_CONTROL HASH_SELECT 1, SW2_FP_DST_ACTION_CONTROL (HG_)SRC_REMOVAL_EN, L2_AGE_TIMER 300 s, ING_CONFIG_64 (SVL, L2MC by FID, SNAP decode, PKTPRI as dot1p; dst/src hit bits and ARP-to-FP off), CPU_CONTROL_1 L3 exceptions, DOS_CONTROL(_2) big ICMP 520, EGR_CONFIG SNAP decode, HASH_CONTROL trunk hash, ING_MISC_CONFIG2 IPMC_MISS_AS_L2MC, EGR_VLAN_CONTROL_1 REMARK_OUTER_DOT1P 0 (all ports), EGR_SHAPING_CONTROL IFG 20 (Ethernet ports), XQCOSARBSEL WDRR + WRRWEIGHT_COS 8 x (cos + 1) (non-CPU ports). Stock values; stock unit 0 and unit 1 hold the same (`tmp/regsweep/stock_all.txt`) |
 
-## Oracle result on the current replay (2026-12-13)
+## Oracle result after C1/C2 (2026-12-14)
+
+- Unit 0 list: 30 hook markers + 11 gap/wait words (41 words), no replayed ops. Both units call `bcm_hr2_app_config` after the list.
+- `init_oracle.py diff --explain-filter`: RESULT OK on unit 0 (12,884 keys) and unit 1 (12,918 keys; was 1,202 model mismatches): C1/C2 ops are filtered (`APP_PHASES`) except the registers `bcm_hr2_app_config` writes (`APP_REGS`), whose stock final values ours equals.
+- Board (warm reload, 2026-12-14): stack up, switchdev 120 PASS, xloop 21 PASS, stp_loop PASS, route_nat_fw PASS, copper_check 8/8, xe50 ARP reply.
+- Not written, stock value differs from ours (reason): FP selectors/UDF/slice keys (no FP user); UNKNOWN_MCAST_BLOCK_MASK CPU bit (#127, the driver clears it); VLAN 4094 (FASTPATH internal VLAN); STORM_CONTROL_METER_CONFIG quantum 0xfa0 (packet mode only; `us48_cmic_storm` runs byte mode); EGR_MTU_SIZE 0x5f2 (reset 0x3fff; the GE MAC caps at 1522); PORT_TAB[13] TRUST_DOT1P_PTR 1 (one port's FASTPATH profile); MAC_0/1 (FASTPATH system MAC).
+
+## Oracle result before C1/C2 (2026-12-13)
 
 - Replay list: 25,098 entries originally, 13,115 after A5-A11/B1-B5 (header 51,260 words, `us48_cmic.ko` 571,536 B), 5,705 entries / 23,678 words after step 6 (A4, B6a-B6h; `us48_cmic.ko` 468,508 B), 5,620 entries / 23,425 words after A1-A3 (`us48_cmic.ko` 475,456 B), 5,102 entries / 20,374 words after step 7 (B6i-B6n, A6, A7a; `us48_cmic.ko` 473,376 B; 4,671 kept ops = C1 298 + C2 4,373); 30 hook markers (31 hook ids, A2 has no marker) (`gen_bcm_hr2_init.py --skip-phases`, default all).
 - Result below is with those hooks as C: unchanged counts (24,503 ops, 13,291 keys), 0 unexplained.
 
 - `python3 scripts/init_oracle.py diff --explain-filter`: 23,044 stock keys, ours 13,291 keys, 13,220 identical, 71 differ, 9,753 only in stock, 0 only in ours, 0 unexplained, ours == filtered-stock model on all 13,291 keys.
 - Explained by `scripts/gen_bcm_hr2_init.py` filters: all-zero tables 4,898 (+2 differ), blk 3/4/5/6/19 2,251, late tables 2,603 (+69 differ), EPC_LINK_BMAP_64 1.
-- The 8-entry `fin[]` override in `bcm_cmic_hr2_init.c` equals the filtered trace values: no allowlist entries needed.
 - Stock A10 vs final: `--phases A10 --upto A11` shows 1133 keys that the later MMU rewrite changes (the keys A10 sets and B4/B6 overwrite).
 
 - `scripts/init_oracle_phase.py [--full] [A4,A5,...,B5,B6a..B6n,A6,A7a]`: each hook alone vs every stock op of the phase: key values and the op sequence (kind, block, address, data). Replay-equivalent config: A1 38/38, A2 0/0 (`--full` 16/16), A3 46/46, A5 93/93, A7 107/107, A8 144/144, A9 154/154, A10 1435/1435, A11 707/707, B1 554/554, B2 4353/4353, B3 11/11, B4 2425/2425, B5 1876/1876 ops, sequences equal. B1 `--full` 1,211/1,211 (blk 5/6 excluded); B1/B4 read their pre-state from the stock trace like A11/B2/B3/B5. A11/B2/B3/B5 read their pre-state from the stock trace (`rst` lines: last write of every key before the phase), not from earlier hooks; `--full` does not apply to them (zero-table writes are not in C). `--full` (all GPORT/XLPORT blocks, EPC_LINK): A7 315/315, A8 193/193, A9 154/154 ops, sequences equal. Step 6 (all replay-equivalent, pre-state from the stock trace for B6a-B6h): A4 1280/1280, B6a 57/57, B6b 574/574, B6c 2304/2304, B6d 26/26, B6e 87/87, B6f 136/136, B6g 1134/1134, B6h 1768/1768 ops, sequences equal. Step 7: B6i 4/4, B6j 120/120, B6k 72/72, B6l 36/36, B6m 222/222, B6n 2/2, A6 58/58 (`--full` 536/536), A7a 1/1, sequences equal; `init_oracle.py diff --explain-filter` RESULT OK (13,291 keys, 0 unexplained). `--full` does not apply to B6m beyond the kept ops (blk 5/6, EPC_LINK ops are not in C). `--full`: A4, B6a, B6c-B6g equal; B6b and B6h do not apply (the zero-entry writes of TTL/TOS_FN[0] and EGR_PERQ_XMT_COUNTERS are the pipe-reset state, not in C).
@@ -91,7 +97,7 @@
 - Same hooks as unit 0 with `bcm_hr2_u1_cfg`: p2l, GE block/lane, HiGig pbmp, TSC block count generated from `ports.toml` unit 1 (`gen_bcm_hr2_sdk_data.py`, `BCM_HR2_U1_*`); equal to the unit-0 values. `blks` = GPORT0 + XLPORT0 (u0: GPORT0), so A2 TSC reset, A6 XLPORT parity groups, A7 EEE (GPORT0), A8 XLPORT mode/enable run.
 - Stock unit 1 = unit 0 write-for-write (XLMAC mode/RX_CTRL of XLPORT0 differ: u1 xe = 10G); no BCM53346 `dev_id` branch changes the op stream, the 53344 branches already match.
 - List: `bcm_cmic_hr2_init1_data.h` (tracked, `gen_bcm_hr2_init.py --unit 1`) = 31 hook markers in stock order, no replayed ops (31 words). A5 MIB reset, B1 XLMAC init and B5 `XLPORT_FAULT_LINK_STATUS` (`link.c:1071`; stock sets REMOTE_FAULT only) are C.
-- Replaces `bcm_cmic_hr2_init1_min_data.h` (5,541 ops, rule-derived minimum, #78/#213) and the untracked full replay; the min list only existed because the full replay (720 KB) did not fit the flash image. No C1/C2 ops: the min list had none either.
+- Replaces `bcm_cmic_hr2_init1_min_data.h` (5,541 ops, rule-derived minimum, #78/#213) and the untracked full replay; the min list only existed because the full replay (720 KB) did not fit the flash image. No C1/C2 ops; `bcm_hr2_app_config` as unit 0.
 - Oracle: `init_oracle.py --unit 1`, `init_oracle_phase.py --unit 1 [--full]`. Phase markers run on the u1 rows; sub-phase seq windows are mapped from unit 0 by op alignment (`align_u1`). Filter = unit 0 filter with blk 5 and the blk 6 MIB reset kept, XLMAC statistics clears (blk 5 counters, 450 ops, zero after the chip reset) dropped. Pre-state `XLPORT_XGXS0_CTRL_REG` 0xc0 and `XLPORT_TXFIFO_CTRL` 0x4 in `init_oracle_preload.txt`.
 - Result, replay-equivalent (ops ours / stock, sequence): A1 38/38, A2 8/8, A3 46/46, A4 1280/1280, A5 95/95, A6 68/68, A7 107/107, A7a 1/1, A8 149/149, A9 154/154, A10 1435/1435, A11 707/707, B1 630/630, B2 4353/4353, B3 11/11, B4 2425/2425, B5 1878/1878, B6a 57/57, B6b 574/574, B6c 2304/2304, B6d 26/26, B6e 87/87, B6f 136/136, B6g 1134/1134, B6h 1768/1768, B6i 4/4, B6j 120/120, B6k 72/72, B6l 36/36, B6m 222/222, B6n 2/2: 0 key mismatches, 0 ours-only keys, sequences equal, no residual. `--full` (all blocks): A5/B1 equal; residuals elsewhere are zero-table writes and XLMAC statistics clears.
 - `init_oracle.py diff --unit 1 --explain-filter --phases A1..B6n`: 0 unexplained (XLPORT0 final values equal).
@@ -126,19 +132,14 @@
   - Stock differs in three ways: static cells per class (12 / 24, not one `scells`), "- 1" (not an integer `scells` term; same style as `DISCARDSETLIMIT = ncells - 1` at `:2800`), reset = 75 % (the SDK gives 6947 only with `mmu_reset_bytes` 296,448, and its 50 % floor never applies here). The formula above is the one the 29 ports x 8 cos table of the trace fits; it is not an SDK function.
 - Missing for the class values themselves: the application's MMU property set (why HOL 1382 = 90 % of the 1536 XQs per port, CELLMAX 1722 = 90 % of DYN 1914, DYN 3828 on HiGig, IBP 344/276, 1638 on HiGig). These are stock constants in `struct mmu_class`; reset values are 75 % (floor) of the set values everywhere. E2EFC set/reset = IBP cell/packet limits (reset 75 %) on Ethernet and HiGig ports (PARITY bit set on HiGig, as written in the trace), 0x3fff/0x2fff on the CPU port, disc = 12286/12286 + PARITY on all.
 
-## Left in the replay, and why (step 6)
+## Left in the replay
 
-| range | ops | why |
-|---|---|---|
-| A1, A2, A3, A4 | done | C hooks; waits and DONE polls sit in the C code (not compared by the oracle) |
-| A6 parity/SER, B6 leftovers | done | C hooks (B6i-B6n, A6, A7a) |
-| C1 | 298 | stack/module topology and E2EFC of the stock configuration, no SDK default |
-| C2 | 4,373 | FASTPATH API calls, map below |
+- Nothing: both unit lists are hook markers only (#233). C1/C2 = rows above.
 
 ## C2 sub-block map (stock seq, kept ops, SDK module / API the application calls)
 
 - Seq 54417-60331 is the first configuration pass (all ports, ascending), 81212-127498 the second (ports re-configured after link/profile changes: every per-port register appears twice, 52 = 2 x 26).
-- All values are application configuration (port MTU, rate limits, QoS weights, filter masks), not chip defaults; the SDK default would replace them, so they are not coded as constants.
+- All values are application configuration (port MTU, rate limits, QoS weights, filter masks), not chip defaults. Which are coded (`bcm_hr2_app_config`) and which are left at the SDK/reset value: C2 row above.
 
 | sub-block | ops | SDK module / API |
 |---|---|---|
@@ -162,4 +163,4 @@
 | 4 | A7 + A8 per-port/per-block loops (now C) | ~500 ops | EEE x24 ports, GPORT_CONFIG per GPORT block (dedupe by address), XLPORT mode/enable per block by lane count (config 1/10), EGR_ENABLE/IEGR_PORT per port | many loops with conditional skips; the replay keeps only CPU + front 1 (cat 4/16) |
 | 5 | A6 parity/SER (now C) | 537 ops | per-mem table arrays (`_soc_hu2_*_parity_info`), SER range setup | tables generated from the SDK arrays |
 
-Recommended order (done: A1-A11, B1-B5, B6a-B6n; left: C1, C2, both application config): remaining work in #233.
+Done: A1-A11, B1-B5, B6a-B6n as SDK C code; C1/C2 not written except `bcm_hr2_app_config` (#233).
