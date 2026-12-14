@@ -96,7 +96,7 @@
 - Result, replay-equivalent (ops ours / stock, sequence): A1 38/38, A2 8/8, A3 46/46, A4 1280/1280, A5 95/95, A6 68/68, A7 107/107, A7a 1/1, A8 149/149, A9 154/154, A10 1435/1435, A11 707/707, B1 630/630, B2 4353/4353, B3 11/11, B4 2425/2425, B5 1878/1878, B6a 57/57, B6b 574/574, B6c 2304/2304, B6d 26/26, B6e 87/87, B6f 136/136, B6g 1134/1134, B6h 1768/1768, B6i 4/4, B6j 120/120, B6k 72/72, B6l 36/36, B6m 222/222, B6n 2/2: 0 key mismatches, 0 ours-only keys, sequences equal, no residual. `--full` (all blocks): A5/B1 equal; residuals elsewhere are zero-table writes and XLMAC statistics clears.
 - `init_oracle.py diff --unit 1 --explain-filter --phases A1..B6n`: 0 unexplained (XLPORT0 final values equal).
 - A1 on unit 1 now writes the TS/BS PLL and PVTMON steps (the min list dropped them). No `CMIC_CPS_RESET` on either unit since A1 became a hook: calling it from the hook before EP/IP/MMU release failed 1,636 (unit 0) / 1,666 (unit 1) S-channel ops on the board; without it cold boot, soft reboot, U-Boot RAM boot and warm reload are clean and unit 1 TX works after reload (the #106 symptom does not recur). `u->cps_pending` stays armed only for a replayed TOP op, which no table has now (#233).
-- Polls and timeouts on unit 1 are the unit-0 values (A3 DONE 285 us, B6m port-age 860 us, B1 drain 10 ms): none measured on unit 1.
+- Polls on unit 1 use the unit-0 limits; unit 1 measured 2026-12-14 (two warm reloads, image 6842f88 + timing prints): A3 DONE max 229 us (limit 285), B6m port-age max 686 us (limit 860), MMU drain max 113 us and B1 TX FIFO wait max 23 us (limit 10 ms, jumbo-at-10M arithmetic). One A3 wait took 2,192 us wall time once (not repeated); the limit counts poll iterations, so a preempted poll does not expire.
 
 ## Oracle limits
 
