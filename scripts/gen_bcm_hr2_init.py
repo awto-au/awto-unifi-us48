@@ -11,8 +11,8 @@ Usage: scripts/gen_bcm_hr2_init.py [--unit 0|1] [--skip-phases A1,A2,A3,A4,A5,..
 - Output entry: {cat<<24 | op<<16 | blk<<8 | words, addr, data...}; cat 0xff = hardware wait (low-16-bit ms, always run),
   0xfe = stock trace gap (10 ms, only run with env us48_init_gaps=1 / module param gaps=1; #34). cat bits: 1 TOP,
   2 global, 4 CPU/front-1 per-port, 8 non-zero tables, 16 other ports' regs, 64 parity/ECC/interrupt regs (runtime mask).
-- --unit 1: every phase A1..B6n is a hook marker (bcm_hr2_u1_cfg), followed by the stock ops of that phase the hook does not issue (XLPORT0 MIB reset, XLMAC;
-  found by scripts/init_oracle_phase.py --unit 1). No C1/C2 ops. Stock unit-1 ops are filtered like unit 0 (blk 3/4/6/19, late tables, zero tables, TOP debug).
+- --unit 1: every phase A1..B6n is a hook marker (bcm_hr2_u1_cfg), followed by the stock ops of that phase the hook does not issue
+  (none since the XLMAC hooks; found by scripts/init_oracle_phase.py --unit 1). No C1/C2 ops. Stock unit-1 ops are filtered like unit 0 (blk 3/4/6/19, late tables, zero tables, TOP debug).
 - Log: tmp/logs/gen_bcm_hr2_init.log
 """
 import collections
@@ -119,7 +119,6 @@ def op_phases(ops) -> list:
 
 
 OUT_U1 = ROOT / "common/bcm-cmic/bcm_cmic_hr2_init1_data.h"
-U1_MIB_PHASE = "A5"              # blk 6 XLPORT_MIB_RESET of the HiGig block rides with the blk 5 one (hook has no XLPORT blocks for it)
 
 
 def gen_u1() -> int:
@@ -140,9 +139,6 @@ def gen_u1() -> int:
         if unmatched:
             sys.exit(f"hook {p}: {len(unmatched)} ops differ from the stock unit-1 trace (init_oracle_phase.py --unit 1)")
         keep = list(resid)
-        if p == U1_MIB_PHASE:
-            keep += [i for i, o in enumerate(ops) if ph[i] == p and o.blk == 6 and namer.name(o.kind, o.blk, o.addr) == "XLPORT_MIB_RESET"]
-            keep.sort()
         if any(ops[i].blk not in (5, 6) for i in keep):
             sys.exit(f"hook {p}: residual stock ops outside XLPORT0/1")
         lines.append(f"\t0x{CAT_HOOK:02x}{HOOKS.index(p):06x}, /* hook {HOOKS.index(p)}: C code replaces stock phase {p} */")

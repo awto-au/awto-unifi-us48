@@ -205,14 +205,16 @@ def subphases_u1():
 
 
 def filter_reasons(ops, unit=0):
-    """Per op: why gen_bcm_hr2_init.py drops it, or '' if kept. TOP names from regdb by block, as there. Unit 1 keeps XLPORT0 (blk 5)."""
+    """Per op: why gen_bcm_hr2_init.py drops it, or '' if kept. TOP names from regdb by block, as there. Unit 1 keeps XLPORT0 (blk 5) and the blk 6 MIB reset."""
     _mems, regs = ss.load_names()
     memcount = collections.Counter((o.blk, o.addr >> 12) for o in ops if o.kind == "M")
     namer = Namer() if unit else None
     out = []
     for o in ops:
         r = ""
-        if o.blk in ((3, 4, 6, 19) if unit else (3, 4, 5, 6, 19)):
+        if unit and o.blk == 6 and namer.name(o.kind, o.blk, o.addr) == "XLPORT_MIB_RESET":
+            r = ""                                  # HiGig XLPORT1 MIB reset: A5 hook (cfg mib_blks)
+        elif o.blk in ((3, 4, 6, 19) if unit else (3, 4, 5, 6, 19)):
             r = "blk 3/4/5/6/19 (GPORT1/2, XLPORT, SER)"
         elif unit and o.blk == 5 and _counter_op(namer.name(o.kind, o.blk, o.addr), o):
             r = "XLMAC statistics clear (zero after the chip reset)"
