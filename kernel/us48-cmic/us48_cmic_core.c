@@ -1075,10 +1075,8 @@ static void rx_one(struct us48_cmic *u, int i)
 	dma_sync_single_for_cpu(u->dma_dev, u->rx_buf_dma + i * BUF_SZ, rx_sync_len(u, i), DMA_BIDIRECTIONAL);
 	if (rx_dump) {
 		rx_dump--;
-		dev_info(u->dev, "RX dcb%d len %u src %u w15 %08x mh %08x %08x %08x %08x da %pM sa %pM et %04x\n", i, len,
-			 w12 & 0xff, w15, le32_to_cpu(u->rx_dcb[16 * i + 2]), le32_to_cpu(u->rx_dcb[16 * i + 3]),
-			 le32_to_cpu(u->rx_dcb[16 * i + 4]), le32_to_cpu(u->rx_dcb[16 * i + 5]), d, d + 6,
-			 get_unaligned_be16(d + 12));
+		dev_info(u->dev, "RX dcb%d len %u src %u w15 %08x w2-14 %*phN da %pM sa %pM et %04x\n", i, len,
+			 w12 & 0xff, w15, 52, &u->rx_dcb[16 * i + 2], d, d + 6, get_unaligned_be16(d + 12));
 	}
 	if (!p || !p->open) {
 		/* the other unit's flood copy, in over HiGig (DCB src = 28/29; its own copy reached the bridge there) */
