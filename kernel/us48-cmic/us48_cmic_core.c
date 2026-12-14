@@ -1643,7 +1643,7 @@ static const struct net_device_ops us48_netdev_ops = {
 	.ndo_tx_timeout		= us48_tx_timeout,
 	.ndo_set_mac_address	= us48_set_mac,
 	.ndo_validate_addr	= eth_validate_addr,
-	.ndo_setup_tc		= us48_zc_setup_tc,
+	.ndo_setup_tc		= us48_setup_tc,
 #if IS_ENABLED(CONFIG_NET_SWITCHDEV)
 	.ndo_get_port_parent_id	= us48_sw_parent_id,
 	.ndo_fdb_dump		= us48_sw_fdb_dump,
@@ -1697,6 +1697,7 @@ void us48_remove_common(struct us48_cmic *u)
 
 	WRITE_ONCE(u->removing, true);
 	us48_ser_tcam_stop(u);
+	us48_fp_unit_exit(u);
 	us48_zc_unit_exit(u);
 	us48_ser_unit_exit(u);
 	schan_unit_set(u, false);

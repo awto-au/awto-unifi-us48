@@ -2092,6 +2092,10 @@ static int sw_netdev_event(struct notifier_block *nb, unsigned long event, void 
 	struct netdev_notifier_changeupper_info *info = ptr;
 	struct us48_port *p;
 
+	if (event == NETDEV_UNREGISTER && us48_is_port(dev)) {
+		us48_fp_port_gone(netdev_priv(dev));
+		return NOTIFY_DONE;
+	}
 	if ((event != NETDEV_PRECHANGEUPPER && event != NETDEV_CHANGEUPPER) || !us48_is_port(dev) ||
 	    !netif_is_bridge_master(info->upper_dev))
 		return NOTIFY_DONE;

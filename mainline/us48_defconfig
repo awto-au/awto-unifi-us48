@@ -132,6 +132,10 @@ CONFIG_NF_LOG_SYSLOG=m
 CONFIG_NF_FLOW_TABLE=m
 CONFIG_NF_FLOW_TABLE_INET=m
 CONFIG_NFT_FLOW_OFFLOAD=m
+# netdev ingress chains with `flags offload` -> us48_cmic_fp.c rule engine (#241); fwd = redirect, dup = mirror
+CONFIG_NF_TABLES_NETDEV=y
+CONFIG_NFT_FWD_NETDEV=m
+CONFIG_NFT_DUP_NETDEV=m
 # Hardware
 CONFIG_SERIAL_8250=y
 CONFIG_SERIAL_8250_CONSOLE=y

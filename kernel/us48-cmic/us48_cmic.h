@@ -271,6 +271,11 @@ int us48_zc_setup_tc(struct net_device *nd, enum tc_setup_type type, void *type_
 void us48_zc_unit_init(struct us48_cmic *u);		/* end of probe */
 void us48_zc_unit_exit(struct us48_cmic *u);		/* start of remove: flows of the unit gone, maps undone */
 
+/* Ingress FP offload of per-port flower rules (us48_cmic_fp.c, #241); ndo_setup_tc = us48_setup_tc (FT -> zc). */
+int us48_setup_tc(struct net_device *nd, enum tc_setup_type type, void *type_data);
+void us48_fp_unit_exit(struct us48_cmic *u);		/* start of remove: the unit's rules out of the hardware */
+void us48_fp_port_gone(struct us48_port *p);		/* NETDEV_UNREGISTER of a port (incl. netns move) */
+
 /* Table parity/ECC error detection (us48_cmic_ser.c, docs/ser.md, #219): probe end / remove; unit 1 INTx hook; ethtool -S. */
 void us48_ser_unit_init(struct us48_cmic *u);
 void us48_ser_unit_exit(struct us48_cmic *u);
